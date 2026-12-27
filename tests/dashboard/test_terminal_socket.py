@@ -510,30 +510,6 @@ def test_server_close_ends_a_socket_that_waits_for_its_token(relay: Relay) -> No
     assert not relay.server._thread.is_alive()
 
 
-def test_without_a_terminal_there_is_no_route(tmp_path: Path) -> None:
-    """Where terminals are unavailable, the path is only a missing file.
-
-    Args:
-        tmp_path: Pytest's per-test directory.
-    """
-    server = UIServer(tmp_path, 0)
-
-    async def status() -> int:
-        """Ask for the terminal's path.
-
-        Returns:
-            The HTTP status.
-        """
-        url = server.url.replace("/index.html", "/terminal")
-        async with aiohttp.ClientSession() as session, session.get(url) as response:
-            return response.status
-
-    try:
-        assert asyncio.run(status()) == 404
-    finally:
-        server.close(1.0)
-
-
 def test_control_needs_an_attachment(relay: Relay) -> None:
     """A handle that no page shows can't be controlled, token or not.
 

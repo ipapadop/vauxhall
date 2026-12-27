@@ -147,6 +147,7 @@ def test_styles_need_the_nonce_of_this_server(server: UIServer, ui_dir: Path) ->
         "/%2e%2e/outside.js",
         "/%00",
         "/js/a%00.js",
+        "/terminal",  # No route without a TerminalSocket.
     ],
 )
 def test_refuses_missing_unknown_and_outside_files(server: UIServer, path: str) -> None:

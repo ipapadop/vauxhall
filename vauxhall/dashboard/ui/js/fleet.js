@@ -36,9 +36,12 @@ export function createFleet(grid, { openPane, openMenu, onRemoved }) {
         agents[key] = card;
         grid.appendChild(card);
     };
-    const remove = (key) => {
+    const drop = (key) => {
         agents[key]?.remove();
         removeAgent(key);
+    };
+    const remove = (key) => {
+        drop(key);
         onRemoved([key]);
     };
 
@@ -61,10 +64,7 @@ export function createFleet(grid, { openPane, openMenu, onRemoved }) {
          * dialog acting on it can move to the card that replaces it.
          * @param {string} key - The card's key.
          */
-        removePlaceholder(key) {
-            agents[key]?.remove();
-            removeAgent(key);
-        },
+        removePlaceholder: drop,
 
         /** Removes every card, without closing dialogs. */
         clear() {

@@ -10,11 +10,10 @@ import { Event as DOMEvent, parseHTML } from 'linkedom';
 import { initEnd, initLaunch } from '../../../vauxhall/dashboard/ui/js/launch.js';
 import { agents } from '../../../vauxhall/dashboard/ui/js/state.js';
 
-import { bootTerminals, CHOSEN, INSTALLABLE as AGENTS, LINKED, LINKED_EVENT, LINKED_KEY, PLACEHOLDER_KEY, TERMINAL } from './helpers.js';
+import { bootTerminals, CHOSEN, INSTALLABLE as AGENTS, LINKED, LINKED_EVENT, LINKED_KEY, PLACEHOLDER_KEY, settle, TERMINAL } from './helpers.js';
 
 const INDEX = readFileSync(new URL('../../../vauxhall/dashboard/ui/index.html', import.meta.url), 'utf8');
 const NO_HOOKS = 'no hooks: no activity will be shown';
-const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * Loads the real page, and builds a bridge whose replies are scripted.
@@ -299,7 +298,7 @@ test('when terminals are unavailable, the dialog says why without the picker', a
     assert.equal($('launch-run').disabled, false);
 });
 
-const FIRST = { handle: 'h1', agent: 'codex', name: 'Codex', workspace: '/w/<b>x</b>', card: null };
+const FIRST = { handle: 'h1', name: 'Codex', workspace: '/w/<b>x</b>', card: null };
 const SECOND = { handle: 'h2', agent: 'gemini', name: 'Gemini', workspace: '/other', card: null };
 
 /**

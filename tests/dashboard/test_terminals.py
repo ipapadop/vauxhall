@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from vauxhall.dashboard.terminal_links import LinkTable, Terminal
+from vauxhall.dashboard.terminal_links import Terminal
 from vauxhall.dashboard.terminals import Terminals
 
 
@@ -57,12 +57,12 @@ def test_unavailable_reason_names_the_missing_part(
 def test_unavailable_terminals_refuse_requests() -> None:
     """Each request is answered, and nothing starts."""
     posted: list[tuple[str, object]] = []
-    terminals = UnavailableTerminals(lambda *event: posted.append(event), LinkTable())
+    terminals = UnavailableTerminals(lambda *event: posted.append(event))
 
     terminals.start()
     terminals.launch("claude", Path("/work"))
     terminals.end("h1")
-    terminals.save_link(Terminal("h1", "claude", "Claude Code", "/work", None))
+    terminals.save_link(Terminal("h1", "Claude Code", "/work", None))
     terminals.close(1)
 
     error = {"ok": False, "error": "Terminals need tmux"}

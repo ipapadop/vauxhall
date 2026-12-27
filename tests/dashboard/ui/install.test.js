@@ -8,7 +8,7 @@ import { Event as DOMEvent, parseHTML } from 'linkedom';
 
 import { agentStatus, defaultChecked, initInstall } from '../../../vauxhall/dashboard/ui/js/install.js';
 
-import { bootTerminals } from './helpers.js';
+import { bootTerminals, settle } from './helpers.js';
 
 const INSTALL_DIALOG = `
     <button id="install-hooks-btn" aria-haspopup="dialog">Install Hooks…</button>
@@ -144,10 +144,10 @@ test('a picker error joins a pending notice and outlasts a connection change', a
     });
     t.mock.timers.enable({ apis: ['setTimeout'] });
     page.$('new-agent-btn').click();
-    await new Promise((resolve) => setImmediate(resolve));
+    await settle();
 
     page.$('install-hooks-btn').click();
-    await new Promise((resolve) => setImmediate(resolve));
+    await settle();
     t.mock.timers.tick(100);
     assert.equal(page.$('js-status').innerText, 'Connected to Agent Fleet · First · Second');
 

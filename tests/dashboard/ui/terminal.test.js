@@ -8,10 +8,9 @@ import { parseHTML } from 'linkedom';
 
 import { createTerminalTab } from '../../../vauxhall/dashboard/ui/js/terminal.js';
 
-import { TERMINAL_PANEL, TERMINAL_TABS } from './helpers.js';
+import { settle, TERMINAL_PANEL, TERMINAL_TABS } from './helpers.js';
 
 const VIEWING = 'Viewing: keystrokes are not sent';
-const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Stands in for xterm.js, recording what the tab does with it. */
 class FakeTerminal {

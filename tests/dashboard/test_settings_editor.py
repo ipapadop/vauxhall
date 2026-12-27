@@ -266,8 +266,8 @@ def test_a_denylist_change_updates_the_terminals(dashboard: DashboardApp) -> Non
     Args:
         dashboard: Dashboard whose frontend is ready and MQTT is not started.
     """
-    codex = Terminal("h1", "codex", "Codex", "/workspace", None)
-    claude = Terminal("h2", "claude", "Claude Code", "/workspace", None)
+    codex = Terminal("h1", "Codex", "/workspace", None)
+    claude = Terminal("h2", "Claude Code", "/workspace", None)
     dashboard._post("terminals-found", [codex, claude])
     dashboard.window.invoke.reset_mock()
 

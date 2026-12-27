@@ -117,7 +117,7 @@ class DashboardApp:
         queue_to_ui: Callable[[WindowEvent], WindowEvent] = queue_to_ui_thread,
         launch_installer: Callable[..., Any] = subprocess.Popen,
         *,
-        create_terminals: Callable[[WindowEvent, LinkTable], Terminals] = Terminals,
+        create_terminals: Callable[[WindowEvent], Terminals] = Terminals,
         terminal_socket: TerminalSocket | None = None,
         style_nonce: str = "",
     ) -> None:
@@ -132,7 +132,7 @@ class DashboardApp:
             launch_installer: Starts the hook installer's child process, with
                 ``subprocess.Popen``'s arguments.
             create_terminals: Creates the worker that launches agents, from the
-                event poster and the link table. ``run`` starts it.
+                event poster. ``run`` starts it.
             terminal_socket: The socket that the UI server serves terminals
                 with, or ``None`` if it serves none.
             style_nonce: The nonce that the UI server's policy admits styles
@@ -160,7 +160,7 @@ class DashboardApp:
         )
         # The UI thread alone uses the links and the list the page last got.
         self.links = LinkTable()
-        self.terminals = create_terminals(self._post, self.links)
+        self.terminals = create_terminals(self._post)
         self.terminal_socket = terminal_socket
         self.style_nonce = style_nonce
         self._shown_terminals: list[dict[str, Any]] = []

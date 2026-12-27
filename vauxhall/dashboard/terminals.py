@@ -24,7 +24,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from vauxhall.dashboard.terminal_links import Card, LinkTable, Terminal
+from vauxhall.dashboard.terminal_links import Card, Terminal
 from vauxhall.hooks.agents import INSTALLERS
 
 if TYPE_CHECKING:
@@ -74,16 +74,11 @@ class Terminals:
 
     When idle, it also releases what diavlos keeps for launched sessions that
     have ended, and tries again to end those that a request failed to end.
-
-    Attributes:
-        links: The link table, which the owner updates on the UI thread. The
-            worker never uses it.
     """
 
     def __init__(
         self,
         post: Callable[[str, object], None],
-        links: LinkTable,
         *,
         registry: Path | None = None,
         launch: Callable[..., Any] = subprocess.Popen,
@@ -93,13 +88,11 @@ class Terminals:
 
         Args:
             post: Posts an event without waiting; called from any thread.
-            links: The link table.
             registry: The diavlos registry file, or ``None`` for that of
                 ``diavlos-cli``.
             launch: Starts the child, with ``subprocess.Popen``'s arguments.
             timing: The worker's intervals.
         """
-        self.links = links
         self._post = post
         self._registry = registry
         self._launch = launch
@@ -491,7 +484,7 @@ def _launched(handle: str, record: dict[str, Any] | None) -> Terminal | None:
             match launched.get("card"):
                 case [str(name), str(session_id)]:
                     card = (name, session_id)
-            return Terminal(handle, agent, INSTALLERS[agent].agent, workspace, card)
+            return Terminal(handle, INSTALLERS[agent].agent, workspace, card)
     return None
 
 

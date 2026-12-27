@@ -542,8 +542,8 @@ class DashboardIPC(PyloidIPC):
         Returns:
             str: JSON with ``unavailable``, the reason why this machine can't
                 open terminals or null, and ``terminals``, each with
-                ``handle``, ``agent``, ``name``, ``workspace``, and ``card``,
-                which is a list of the agent's name and session ID, or null.
+                ``handle``, ``name``, ``workspace``, and ``card``, which is a
+                list of the agent's name and session ID, or null.
         """
         if self.terminals is None:
             return json.dumps({"unavailable": _NO_TERMINALS, "terminals": []})

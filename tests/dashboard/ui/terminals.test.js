@@ -11,11 +11,10 @@ import { createFleet } from '../../../vauxhall/dashboard/ui/js/fleet.js';
 import { agentKey, agents, clearAgents, isPlaceholder, snapshotAgents } from '../../../vauxhall/dashboard/ui/js/state.js';
 import { createTerminals } from '../../../vauxhall/dashboard/ui/js/terminals.js';
 
-import { bootDashboard, PLACEHOLDER_KEY as PLACEHOLDER } from './helpers.js';
+import { bootDashboard, bootTerminals, PLACEHOLDER_KEY as PLACEHOLDER, settle } from './helpers.js';
 
 const CARD = { agent: 'Claude Code', session_id: 's1' };
 const KEY = agentKey(CARD);
-const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * Returns a terminal as the backend lists it.
@@ -23,7 +22,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
  * @returns {object} The terminal.
  */
 function terminal(overrides = {}) {
-    return { handle: 'h1', agent: 'claude', name: 'Claude Code', workspace: '/home/user/project', card: null, ...overrides };
+    return { handle: 'h1', name: 'Claude Code', workspace: '/home/user/project', card: null, ...overrides };
 }
 
 const LINKED = terminal({ card: ['Claude Code', 's1'] });
@@ -102,7 +101,7 @@ test('a terminal without a card has a placeholder that opens it', (t) => {
 
     assert.equal(grid.children.length, 1);
     const card = agents[PLACEHOLDER];
-    assert.equal(card.dataset.placeholder, 'true');
+    assert.equal(isPlaceholder(card), true);
     assert.equal(card.querySelector('.log-area').textContent, 'No telemetry yet');
     assert.equal(card.querySelector('.agent-name').textContent, 'Claude Code');
     assert.equal(card.querySelector('.agent-workspace').textContent, '/home/user/project');
@@ -199,6 +198,7 @@ test('releasing a replaced session\'s card puts a placeholder in its place', (t)
     terminals.release(agentKey({ agent: 'Claude Code', session_id: 'other' }));
     assert.equal(terminals.keyFor('h1'), KEY);
     terminals.release(KEY);
+    terminals.apply();
 
     assert.equal(terminals.keyFor('h1'), PLACEHOLDER);
     assert.equal(PLACEHOLDER in agents, true);
@@ -248,16 +248,14 @@ test('an evicted linked card leaves a placeholder until its next event', (t) => 
  */
 async function boot(t, list, overrides = {}) {
     const requested = [];
-    const page = await bootDashboard(t, {
-        get_terminals: async () => JSON.stringify({ unavailable: null, terminals: list }),
+    const page = await bootTerminals(t, list, {
         open_terminal: (handle) => {
             requested.push(handle);
             return new Promise(() => {});
         },
         ...overrides,
     });
-    await settle();
-    const byId = (id) => page.document.getElementById(id);
+    const byId = page.$;
     return {
         ...page, requested, byId,
         isOpen: () => byId('history-modal').hasAttribute('open'),

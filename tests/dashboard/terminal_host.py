@@ -4,6 +4,7 @@
 """A private tmux server for tests that open agent terminals. Needs diavlos."""
 
 import asyncio
+import fcntl
 import json
 import os
 import shlex
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -85,6 +87,18 @@ class TerminalHost:
             f'case "$1" in {subcommand}) {first}; echo refused >&2; exit 1;; esac\n'
             f'exec {real} "$@"',
         )
+
+    @contextmanager
+    def held_lock(self) -> Iterator[None]:
+        """Hold the registry lock as another process would.
+
+        Yields:
+            Nothing.
+        """
+        self.registry.parent.mkdir(exist_ok=True)
+        with self.registry.with_name("sessions.json.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
 
     def tmux(self, *args: str) -> str:
         """Run the real tmux against the private server.

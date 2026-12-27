@@ -47,6 +47,7 @@ export const describeTerminal = ({ name, workspace, handle }) => `${name}, launc
 export function createTerminals(fleet, { openTerminal }) {
     let terminals = [];
 
+    const get = (handle) => terminals.find((terminal) => terminal.handle === handle);
     const keyOf = (terminal) => {
         const key = linkedKey(terminal);
         return key !== null && agents[key] ? key : placeholderKey(terminal);
@@ -85,7 +86,7 @@ export function createTerminals(fleet, { openTerminal }) {
          * @param {string} [handle] - The terminal's handle.
          * @returns {object | undefined} The terminal.
          */
-        get: (handle) => terminals.find((terminal) => terminal.handle === handle),
+        get,
 
         /**
          * Returns the card that stands for a terminal.
@@ -93,17 +94,18 @@ export function createTerminals(fleet, { openTerminal }) {
          * @returns {string | undefined} The card's key.
          */
         keyFor(handle) {
-            const terminal = terminals.find((candidate) => candidate.handle === handle);
+            const terminal = get(handle);
             return terminal && keyOf(terminal);
         },
 
         /**
          * Unlinks the terminal of a session that the agent replaced, before
-         * its card goes. The backend's list says so only after that event.
+         * its card goes. The backend's list says so only after that event. Call
+         * `apply` to update the cards.
          * @param {string} key - The card's key.
          */
         release(key) {
-            apply(terminals.map((terminal) => (linkedKey(terminal) === key ? { ...terminal, card: null } : terminal)));
+            terminals = terminals.map((terminal) => (linkedKey(terminal) === key ? { ...terminal, card: null } : terminal));
         },
     };
 }

@@ -552,11 +552,9 @@ def _resize(terminal: int, size: tuple[int, int]) -> None:
         terminal: Either end of it.
         size: The rows and columns.
     """
-    import fcntl  # noqa: PLC0415
-    import struct  # noqa: PLC0415
     import termios  # noqa: PLC0415
 
-    fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
+    termios.tcsetwinsize(terminal, size)
 
 
 def _start(argv: list[str], size: tuple[int, int]) -> tuple[int, subprocess.Popen]:

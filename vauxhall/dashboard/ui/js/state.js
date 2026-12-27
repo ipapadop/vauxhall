@@ -48,7 +48,7 @@ export function cardIdentity(card) {
  * @returns {boolean} Whether the card is a placeholder.
  */
 export function isPlaceholder(card) {
-    return card?.dataset.placeholder === 'true';
+    return Boolean(card?.dataset.terminal);
 }
 
 /**

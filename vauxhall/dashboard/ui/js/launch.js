@@ -111,9 +111,12 @@ export function initLaunch(ipc, { openTerminal, notify }) {
     };
 
     button.addEventListener('click', async () => {
-        if (running || unavailable) {
-            if (running) openDialog(dialog);
-            else show();
+        if (running) {
+            openDialog(dialog);
+            return;
+        }
+        if (unavailable) {
+            show();
             return;
         }
         if (choosing) return;

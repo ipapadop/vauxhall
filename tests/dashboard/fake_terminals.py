@@ -6,7 +6,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from vauxhall.dashboard.terminal_links import LinkTable, Terminal
+from vauxhall.dashboard.terminal_links import Terminal
 
 
 class FakeTerminals:
@@ -15,7 +15,6 @@ class FakeTerminals:
     def __init__(
         self,
         post: Callable[[str, object], None],
-        links: LinkTable,
         *,
         reason: str | None = None,
     ) -> None:
@@ -23,11 +22,9 @@ class FakeTerminals:
 
         Args:
             post: The dashboard's poster, for the test to post events with.
-            links: The link table.
             reason: Why terminals are unavailable, or ``None``.
         """
         self.post = post
-        self.links = links
         self.reason = reason
         self.calls: list[tuple[object, ...]] = []
 

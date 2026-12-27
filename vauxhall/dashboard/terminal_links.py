@@ -21,14 +21,12 @@ class Terminal:
 
     Attributes:
         handle: The diavlos handle.
-        agent: The agent's key, such as ``claude``.
         name: The name the agent's hooks publish, such as ``Claude Code``.
         workspace: The directory the agent started in.
         card: The linked card, or ``None``.
     """
 
     handle: str
-    agent: str
     name: str
     workspace: str
     card: Card | None
@@ -42,7 +40,7 @@ class LinkTable:
         self._terminals: dict[str, Terminal] = {}
         self._released: dict[str, Card] = {}
 
-    def replace(self, terminals: Iterable[Terminal]) -> bool:
+    def replace(self, terminals: Iterable[Terminal]) -> None:
         """Take a new list of running terminals.
 
         A terminal already in the table keeps its card, because its link may
@@ -50,9 +48,6 @@ class LinkTable:
 
         Args:
             terminals: The terminals, with their saved cards.
-
-        Returns:
-            Whether the table changed.
         """
         current = {}
         for terminal in terminals:
@@ -62,9 +57,7 @@ class LinkTable:
         self._released = {
             handle: card for handle, card in self._released.items() if handle in current
         }
-        changed = current != self._terminals
         self._terminals = current
-        return changed
 
     def observe(
         self, telemetry: dict[str, Any]

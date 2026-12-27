@@ -4,7 +4,6 @@
 """Tests for tracking launched sessions, on a private tmux server."""
 
 import asyncio
-import fcntl
 import json
 import logging
 import os
@@ -31,7 +30,7 @@ from diavlos.cli import RegistryFile, default_registry
 
 from tests.dashboard.terminal_host import WAIT_SECONDS, TerminalHost, wait_until
 from vauxhall.dashboard import terminals as backend
-from vauxhall.dashboard.terminal_links import LinkTable, Terminal
+from vauxhall.dashboard.terminal_links import Terminal
 from vauxhall.dashboard.terminals import Terminals, Timing
 
 CARD = ("Claude Code", "s1")
@@ -85,28 +84,12 @@ def _running(
     Yields:
         The started terminals.
     """
-    terminals = Terminals(posted, LinkTable(), registry=host.registry, **options)
+    terminals = Terminals(posted, registry=host.registry, **options)
     terminals.start()
     try:
         yield terminals
     finally:
         terminals.close(WAIT_SECONDS)
-
-
-@contextmanager
-def _held_lock(host: TerminalHost) -> Iterator[None]:
-    """Hold the registry lock as another process would.
-
-    Args:
-        host: The private terminal host.
-
-    Yields:
-        Nothing.
-    """
-    host.registry.parent.mkdir(exist_ok=True)
-    with host.registry.with_name("sessions.json.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
 
 
 def _kill(host: TerminalHost, handle: str) -> None:
@@ -235,7 +218,7 @@ def test_launch_lists_the_terminal_before_it_reports(host: TerminalHost) -> None
 
     handle = done["handle"]
     assert done == {"ok": True, "handle": handle, "error": None}
-    assert found == [Terminal(handle, "claude", "Claude Code", str(host.root), None)]
+    assert found == [Terminal(handle, "Claude Code", str(host.root), None)]
     assert host.status(handle) is SessionStatus.ACTIVE
 
 
@@ -248,7 +231,7 @@ def test_only_running_launched_sessions_are_listed(host: TerminalHost) -> None:
     host.agent("exec cat")
     launched = host.create(host.root)
     ended = host.create(host.root)
-    host.tmux("kill-session", "-t", f"={host.record(ended)['data']['session_name']}")
+    _kill(host, ended)
     for user_data in (
         None,
         "text",
@@ -344,7 +327,7 @@ def test_a_registry_that_breaks_before_a_release_is_logged_once(
     """
     host.registry.parent.mkdir()
     host.registry.write_text("not JSON", encoding="utf-8")
-    terminals = Terminals(Posted(), LinkTable(), registry=host.registry)
+    terminals = Terminals(Posted(), registry=host.registry)
     terminals._releasable = ["h1"]
 
     terminals._release_ended()
@@ -366,7 +349,7 @@ def test_releasing_does_not_wait_long_for_the_registry(host: TerminalHost) -> No
     _kill(host, ended)
     posted = Posted()
     with _running(host, posted, timing=Timing(poll=0.05)):
-        with _held_lock(host):
+        with host.held_lock():
             for _ in range(3):
                 assert posted.wait("terminals-found") == []
             assert host.handles() == [ended]
@@ -381,13 +364,7 @@ def test_a_session_that_cannot_be_checked_stays_listed(host: TerminalHost) -> No
     """
     host.agent("exec cat")
     handle = host.create(host.root)
-    real = shlex.quote(host.real_tmux)
-    tmux = host.programs / "tmux"
-    tmux.write_text(
-        f'#!/bin/sh\n[ "$1" != display-message ] || exit 124\nexec {real} "$@"\n',
-        encoding="utf-8",
-    )
-    tmux.chmod(0o755)
+    host.fail_tmux("display-message", "exit 124")
     posted = Posted()
     with _running(host, posted, timing=Timing(poll=0.05)):
         for _ in range(4):
@@ -427,11 +404,11 @@ def test_requests_do_not_wait_for_the_registry(host: TerminalHost) -> None:
     host.agent("exec cat")
     posted = Posted()
     with _running(host, posted) as terminals:
-        with _held_lock(host):
+        with host.held_lock():
             posted.wait("terminals-found")
             started = time.monotonic()
             terminals.launch("claude", host.root)
-            terminals.save_link(Terminal("h", "claude", "Claude Code", "/", CARD))
+            terminals.save_link(Terminal("h", "Claude Code", "/", CARD))
             terminals.end("h")
             assert time.monotonic() - started < 0.5
             time.sleep(1)
@@ -603,7 +580,7 @@ def test_a_launch_that_waits_too_long_for_the_registry_ends(
 
     posted = Posted()
     options = {"launch": _once_ready(waits), "timing": Timing(create=0.1)}
-    with _running(host, posted, **options) as terminals, _held_lock(host):
+    with _running(host, posted, **options) as terminals, host.held_lock():
         terminals.launch("claude", host.root)
         error = posted.wait("launch-done")["error"]
 
@@ -705,7 +682,7 @@ def test_close_returns_while_the_registry_is_locked(host: TerminalHost) -> None:
         host: The private terminal host.
     """
     posted = Posted()
-    with _running(host, posted) as terminals, _held_lock(host):
+    with _running(host, posted) as terminals, host.held_lock():
         terminals.end("h1")
         posted.wait("terminals-found")
         started = time.monotonic()
@@ -721,7 +698,7 @@ def test_close_before_start_does_nothing(host: TerminalHost) -> None:
     """
     threads = threading.active_count()
     posted = Posted()
-    terminals = Terminals(posted, LinkTable(), registry=host.registry)
+    terminals = Terminals(posted, registry=host.registry)
 
     terminals.close(1)
     terminals.launch("claude", host.root)
@@ -877,7 +854,7 @@ def test_sessions_of_another_place_are_left_alone(
         assert posted.wait("terminals-found") == []
         wait_until(lambda: ended not in host.handles(), "the release")
         for handle in others:
-            terminals.save_link(Terminal(handle, "claude", "Claude Code", "/", CARD))
+            terminals.save_link(Terminal(handle, "Claude Code", "/", CARD))
             terminals.end(handle)
             assert posted.wait("terminals-found") == []
             assert posted.wait("end-done")["error"] == (
@@ -928,12 +905,12 @@ def test_a_saved_link_survives_a_restart(host: TerminalHost) -> None:
     posted = Posted()
     with _running(host, posted) as terminals:
         (terminal,) = posted.wait("terminals-found")
-        with _held_lock(host):
+        with host.held_lock():
             terminal.card = CARD
             terminals.save_link(terminal)
             terminal.card = None
-        terminals.save_link(Terminal(other, "claude", "Claude Code", "/", CARD))
-        terminals.save_link(Terminal("gone", "claude", "Claude Code", "/", CARD))
+        terminals.save_link(Terminal(other, "Claude Code", "/", CARD))
+        terminals.save_link(Terminal("gone", "Claude Code", "/", CARD))
 
     posted = Posted()
     with _running(host, posted):
@@ -997,7 +974,7 @@ def test_a_failed_list_does_not_withhold_the_outcome(host: TerminalHost) -> None
             raise RuntimeError(msg)
         posted(name, data)
 
-    terminals = Terminals(post, LinkTable(), registry=host.registry)
+    terminals = Terminals(post, registry=host.registry)
     for _ in range(2):
         terminals.end("h1")
         assert posted.wait("end-done")["handle"] == "h1"
@@ -1017,7 +994,7 @@ def test_a_link_that_cannot_be_saved_does_not_stop_the_worker(
     posted = Posted()
     try:
         with _running(host, posted) as terminals:
-            terminals.save_link(Terminal("h1", "claude", "Claude Code", "/", CARD))
+            terminals.save_link(Terminal("h1", "Claude Code", "/", CARD))
             terminals.end("h1")
             assert not posted.wait("end-done")["ok"]
     finally:
@@ -1028,7 +1005,7 @@ def test_a_link_that_cannot_be_saved_does_not_stop_the_worker(
 
 def test_the_registry_defaults_to_that_of_diavlos_cli() -> None:
     """Sessions are shared with diavlos-cli."""
-    terminals = Terminals(Posted(), LinkTable())
+    terminals = Terminals(Posted())
 
     assert terminals.registry_path() == default_registry()
 
@@ -1044,12 +1021,11 @@ def test_the_worker_imports_what_an_attachment_needs(host: TerminalHost) -> None
     code = """
 import queue, sys
 from pathlib import Path
-from vauxhall.dashboard.terminal_links import LinkTable
 from vauxhall.dashboard.terminals import Terminals
 
 posted = queue.SimpleQueue()
 terminals = Terminals(
-    lambda *event: posted.put(event), LinkTable(), registry=Path(sys.argv[1])
+    lambda *event: posted.put(event), registry=Path(sys.argv[1])
 )
 child = "vauxhall.dashboard.terminal_child"
 assert "diavlos" not in sys.modules and child not in sys.modules

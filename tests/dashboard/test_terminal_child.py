@@ -3,7 +3,6 @@
 
 """Tests for creating and attaching to agent terminals, on a private tmux server."""
 
-import fcntl
 import os
 import pty
 import select
@@ -11,7 +10,6 @@ import shlex
 import shutil
 import signal
 import socket
-import struct
 import subprocess
 import termios
 from collections.abc import Callable
@@ -184,8 +182,7 @@ def test_attach_and_hangup_leave_the_session_running(host: TerminalHost) -> None
         wait_until(drained(lambda: host.tmux("list-clients") != ""), "the client")
         # The resize signal reaches only the terminal's foreground process
         # group, so this also shows that attach took the controlling terminal.
-        size = struct.pack("HHHH", 30, 101, 0, 0)
-        fcntl.ioctl(controller, termios.TIOCSWINSZ, size)
+        termios.tcsetwinsize(controller, (30, 101))
         wait_until(
             drained(
                 lambda: (
@@ -476,9 +473,7 @@ def test_waiting_for_the_registry_keeps_the_error_to_one_line(
     """
     host.registry.parent.mkdir()
     host.registry.write_text("not JSON", encoding="utf-8")
-    lock = host.registry.with_name("sessions.json.lock")
-    with lock.open("w") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
+    with host.held_lock():
         child = subprocess.Popen(
             create_argv(host.registry, "claude", host.root),
             env=child_environment(os.environ),

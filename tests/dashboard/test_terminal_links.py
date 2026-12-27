@@ -21,7 +21,7 @@ def _terminal(handle: str = "h1", card: Card | None = None) -> Terminal:
     Returns:
         The terminal.
     """
-    return Terminal(handle, "claude", "Claude Code", "/work", card)
+    return Terminal(handle, "Claude Code", "/work", card)
 
 
 def _table(*terminals: Terminal) -> LinkTable:
@@ -87,7 +87,6 @@ def test_the_first_matching_event_links_its_card() -> None:
     assert table.snapshot() == [
         {
             "handle": "h1",
-            "agent": "claude",
             "name": "Claude Code",
             "workspace": "/work",
             "card": ("Claude Code", "s1"),
@@ -259,19 +258,17 @@ def test_replace_keeps_changes_made_since_the_registry_was_read() -> None:
     table.observe(_event())
     table.observe(_event("s2", handle="h2", state="Idle", end_reason="clear"))
 
-    changed = table.replace([_terminal(), _terminal("h2", released)])
+    table.replace([_terminal(), _terminal("h2", released)])
 
-    assert not changed
     assert _cards(table) == {"h1": linked, "h2": None}
 
 
-def test_replace_reports_changes_and_drops_ended_terminals() -> None:
+def test_replace_takes_saved_cards_and_drops_ended_terminals() -> None:
     """A terminal comes with its saved card, and goes when it is no longer listed."""
     table = LinkTable()
     saved = _terminal(card=("Claude Code", "s1"))
 
-    assert table.replace([saved])
+    table.replace([saved])
     assert _cards(table) == {"h1": ("Claude Code", "s1")}
-    assert not table.replace([saved])
-    assert table.replace([])
+    table.replace([])
     assert table.snapshot() == []

@@ -677,7 +677,6 @@ CARD = ("Claude Code", "session-1")
 
 def _terminal(
     handle: str = "h1",
-    agent: str = "claude",
     name: str = "Claude Code",
     card: tuple[str, str] | None = None,
 ) -> Terminal:
@@ -685,14 +684,13 @@ def _terminal(
 
     Args:
         handle: Its handle.
-        agent: The agent's key.
         name: The agent's published name.
         card: Its card.
 
     Returns:
         The terminal.
     """
-    return Terminal(handle, agent, name, "/workspace", card)
+    return Terminal(handle, name, "/workspace", card)
 
 
 def _terminal_app(
@@ -774,7 +772,6 @@ def test_found_terminals_reach_the_page_only_as_changes() -> None:
 
     entry = {
         "handle": "h1",
-        "agent": "claude",
         "name": "Claude Code",
         "workspace": "/workspace",
         "card": None,
@@ -907,7 +904,7 @@ def test_a_denylisted_agents_terminals_are_out_of_reach() -> None:
         "vauxhall.dashboard.app.settings.dashboard.agent_denylist", ["Claude Code"]
     ):
         dashboard.terminals.post(
-            "terminals-found", [_terminal(), _terminal("h2", "codex", "Codex")]
+            "terminals-found", [_terminal(), _terminal("h2", "Codex")]
         )
         listed = _listed(dashboard)
         opened = json.loads(dashboard.ipc.open_terminal("h1"))

@@ -190,7 +190,7 @@ export const INSTALLABLE = [
 export const CHOSEN = { ok: true, path: '/work/a', agents: INSTALLABLE };
 
 /** A terminal without a card, the same one linked, and the linked card's telemetry. */
-export const TERMINAL = { handle: 'h1', agent: 'claude', name: 'Claude Code', workspace: '/w', card: null };
+export const TERMINAL = { handle: 'h1', name: 'Claude Code', workspace: '/w', card: null };
 export const LINKED = { ...TERMINAL, card: ['Claude Code', 's1'] };
 export const LINKED_EVENT = { schema_version: 1, agent: 'Claude Code', workspace: '/w/sub', session_id: 's1', state: 'Acting', details: {} };
 export const LINKED_KEY = agentKey(LINKED_EVENT);
@@ -210,6 +210,9 @@ export function trackFocus(t, document) {
     Object.defineProperty(document, 'activeElement', { get: () => active, configurable: true });
     return () => active;
 }
+
+/** Lets settled promises and their callbacks run. */
+export const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * Starts the dashboard with launched terminals and a bridge that can launch
@@ -233,7 +236,6 @@ export async function bootTerminals(t, terminals, overrides = {}) {
         },
         ...overrides,
     });
-    const settle = () => new Promise((resolve) => setImmediate(resolve));
     await settle();
     const $ = (id) => page.document.getElementById(id);
     return {

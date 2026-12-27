@@ -809,8 +809,10 @@ All contributors, including AI agents, must:
      with `t.after`; `tests/dashboard/ui/hook_scope.test.js` enforces this.
    - Add unit tests for every new feature and bug fix.
    - A test fails after 120 seconds. Give one that needs longer, such as a large
-     download, its own `pytest.mark.timeout`. A coroutine that is never awaited
-     fails the run, so make the fake of a coroutine a coroutine too.
+     download, its own `pytest.mark.timeout`.
+   - A warning fails the test, such as one about an unclosed file or a coroutine
+     that is never awaited. Fix its cause. If a dependency causes it, ignore that
+     one message on the test with `pytest.mark.filterwarnings`.
    - Avoid monkeypatching where possible. Prefer dependency injection and
      explicit fakes. Use monkeypatching when these alternatives are impractical.
 3. **Coverage**: Both suites have a floor that CI enforces, so a change that

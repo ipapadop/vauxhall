@@ -93,7 +93,7 @@ export function openHistoryModal(agentKey, agents, isSilent = false) {
         return true;
     };
     setText('modal-agent-name', agent);
-    const session = isPlaceholder(card) ? 'no session yet' : `session ${sessionId}`;
+    const session = isPlaceholder(card) ? `no session yet · terminal ${card.dataset.terminal}` : `session ${sessionId}`;
     const pathChanged = setText('modal-agent-meta', `${workspace} · ${session}`);
     // A copy outcome describes the path shown when it was copied. A live
     // move replaces it with an announcement, since the header isn't live.

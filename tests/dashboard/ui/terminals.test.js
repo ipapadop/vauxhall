@@ -304,7 +304,7 @@ test('a placeholder opens the pane on Terminal, and a linked card on Timeline', 
     await settle();
     assert.equal(page.isOpen(), true);
     assert.equal(page.tab(), 'Terminal');
-    assert.equal(page.meta(), '/home/user/project · no session yet');
+    assert.equal(page.meta(), '/home/user/project · no session yet · terminal h1');
     page.document.querySelector('.close-btn').click();
     assert.equal(page.tab(), 'Timeline');
 
@@ -339,7 +339,7 @@ test('a cleared session keeps the terminal open, and the next card takes over th
     assert.equal(KEY in agents, false);
     assert.equal(page.isOpen(), true);
     assert.equal(page.tab(), 'Terminal');
-    assert.equal(page.meta(), '/home/user/project · no session yet');
+    assert.equal(page.meta(), '/home/user/project · no session yet · terminal h1');
 
     page.listeners['agent-update'](event('s2'));
     page.listeners['terminals-changed']([terminal({ card: ['Claude Code', 's2'] })]);

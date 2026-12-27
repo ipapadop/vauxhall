@@ -69,8 +69,10 @@ export const PAGE = `
             <button type="button" id="card-menu-close"></button>
             <button type="button" id="card-menu-hide">Hide until next event</button>
             <button type="button" id="card-menu-denylist">Add agent to denylist</button>
+            <button type="button" id="card-menu-end" hidden>End agent…</button>
         </dialog>
         <button id="install-hooks-btn"></button>
+        <button id="new-agent-btn"></button>
         <dialog id="install-dialog">
             <code id="install-path"></code>
             <fieldset id="install-agents"><legend>Agents</legend></fieldset>
@@ -80,6 +82,23 @@ export const PAGE = `
             <button type="button" id="install-run"></button>
             <button type="button" id="install-another"></button>
             <button type="button" id="install-close"></button>
+        </dialog>
+        <dialog id="launch-dialog">
+            <div id="launch-choices">
+                <code id="launch-path"></code>
+                <fieldset id="launch-agents"><legend>Agent</legend></fieldset>
+            </div>
+            <p id="launch-error"></p>
+            <p id="launch-outcome"></p>
+            <button type="button" id="launch-cancel"></button>
+            <button type="button" id="launch-run"></button>
+        </dialog>
+        <dialog id="end-dialog">
+            <p id="end-message"></p>
+            <p id="end-error"></p>
+            <p id="end-outcome"></p>
+            <button type="button" id="end-cancel"></button>
+            <button type="button" id="end-run"></button>
         </dialog>
     </body></html>
 `;

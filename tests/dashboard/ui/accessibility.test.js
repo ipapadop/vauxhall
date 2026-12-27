@@ -270,7 +270,7 @@ test('app actions trail the title, and view controls precede the clear actions',
     const document = loadIndexPage();
     const ids = (selector) => [...document.querySelectorAll(`${selector} [id]`)].map(el => el.id);
 
-    assert.deepEqual(ids('.app-actions'), ['install-hooks-btn', 'theme-toggle', 'settings-btn']);
+    assert.deepEqual(ids('.app-actions'), ['install-hooks-btn', 'new-agent-btn', 'theme-toggle', 'settings-btn']);
     assert.deepEqual(ids('.view-bar'), [
         'search-input', 'sort-select', 'attention-first-toggle', 'notify-toggle', 'clear-stale-btn', 'clear-btn',
     ]);
@@ -335,6 +335,33 @@ test('the install log and outcome are live regions, and errors are alerts', () =
     assert.equal(document.getElementById('install-error').getAttribute('role'), 'alert');
     assert.equal(document.getElementById('install-agents').tagName, 'FIELDSET');
     assert.ok(document.querySelector('#install-agents > legend').textContent.trim());
+});
+
+test('the New agent and End agent dialogs are labeled, with named buttons and live regions', () => {
+    const document = loadIndexPage();
+    const opener = document.getElementById('new-agent-btn');
+    assert.equal(opener.tagName, 'BUTTON');
+    assert.equal(opener.textContent.trim(), 'New agent…');
+    assert.equal(opener.getAttribute('aria-haspopup'), 'dialog');
+    const item = document.getElementById('card-menu-end');
+    assert.equal(item.tagName, 'BUTTON');
+    assert.equal(item.textContent.trim(), 'End agent…');
+    assert.ok(item.hasAttribute('hidden'));
+
+    for (const [name, title, buttons] of [['launch', 'New agent', ['Cancel', 'Start']], ['end', 'End agent', ['Cancel', 'End agent']]]) {
+        const dialog = document.getElementById(`${name}-dialog`);
+        assert.equal(dialog.tagName, 'DIALOG');
+        assert.equal(document.getElementById(dialog.getAttribute('aria-labelledby')).textContent, title);
+        const controls = [...dialog.querySelectorAll('button')];
+        assert.deepEqual(controls.map((button) => button.textContent), buttons);
+        assert.ok(controls.every((button) => button.getAttribute('type') === 'button'));
+        assert.equal(document.getElementById(`${name}-error`).getAttribute('role'), 'alert');
+        assert.equal(document.getElementById(`${name}-outcome`).getAttribute('role'), 'status');
+    }
+    // Focus starts on Cancel, so the question is read as the description.
+    assert.equal(document.getElementById('end-dialog').getAttribute('aria-describedby'), 'end-message');
+    assert.equal(document.getElementById('launch-agents').tagName, 'FIELDSET');
+    assert.equal(document.querySelector('#launch-agents > legend').textContent, 'Agent');
 });
 
 test('each install agent checkbox is named by a label for it', async (t) => {

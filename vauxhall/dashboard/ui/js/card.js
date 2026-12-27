@@ -149,6 +149,7 @@ export function createPlaceholder({ agent, workspace, handle }, openTerminalCall
     const shortHandle = handle.slice(0, 8);
     const name = (selector, text) => card.querySelector(selector).setAttribute('aria-label', text);
     card.dataset.placeholder = 'true';
+    card.dataset.terminal = shortHandle;
     card.dataset.lastSeen = String(Date.now());
     card.title = 'Click to open the terminal';
     card.setAttribute('aria-label', `${agent} terminal ${shortHandle}`);

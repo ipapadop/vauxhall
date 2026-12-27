@@ -17,6 +17,7 @@ import { addToDenylist } from './js/denylist.js';
 import { createFleet } from './js/fleet.js';
 import { initInstall } from './js/install.js';
 import { initIPC } from './js/ipc.js';
+import { initEnd, initLaunch } from './js/launch.js';
 import { initSettings } from './js/settings.js';
 import { createTerminalTab } from './js/terminal.js';
 import { createTerminals } from './js/terminals.js';
@@ -136,6 +137,28 @@ async function init() {
         if (agentName && window.ipc?.DashboardIPC) await addToDenylist(window.ipc.DashboardIPC, agentName);
     });
 
+    const end = initEnd(window.ipc?.DashboardIPC, {
+        restoreFocus: (opener) => focusTarget(opener).focus?.(),
+    });
+    const menuEnd = document.getElementById('card-menu-end');
+    menuEnd?.addEventListener('click', () => {
+        const { key, opener } = menuTarget;
+        const handle = terminals.handleFor(key);
+        if (!handle) return;
+        const { agent, workspace } = cardIdentity(agents[key]);
+        closeMenu();
+        end?.open({ handle, agent, workspace, opener });
+    });
+    // Offers what the menu's card allows; its terminal can come and go.
+    const refreshMenu = () => {
+        // No event would bring a hidden placeholder back.
+        document.getElementById('card-menu-hide').hidden = isPlaceholder(agents[menuTarget.key]);
+        if (!menuEnd) return;
+        const hidden = !terminals.handleFor(menuTarget.key);
+        if (hidden && document.activeElement === menuEnd) document.getElementById('card-menu-close').focus();
+        menuEnd.hidden = hidden;
+    };
+
     // Closes the dialogs acting on any of the given cards, which are leaving
     // the grid.
     const closeDialogsFor = (keys) => {
@@ -150,10 +173,9 @@ async function init() {
             openHistoryModal(key, agents);
         },
         openMenu: (key, opener) => {
-            // No event would bring a hidden placeholder back.
-            document.getElementById('card-menu-hide').hidden = isPlaceholder(agents[key]);
             menuTarget.key = key;
             menuTarget.opener = opener;
+            refreshMenu();
             openDialog(cardMenuModal);
         },
         onRemoved: closeDialogsFor,
@@ -176,7 +198,11 @@ async function init() {
         const key = historyTarget.key;
         const followed = terminalTab.handle ?? (isPlaceholder(agents[key]) ? terminals.handleFor(key) : null);
         terminals.apply(list);
-        if (menuTarget.key && !agents[menuTarget.key]) closeMenu();
+        end?.onTerminalsChanged((handle) => terminals.keyFor(handle) !== undefined);
+        if (menuTarget.key) {
+            if (agents[menuTarget.key]) refreshMenu();
+            else closeMenu();
+        }
         if (!key) return;
 
         const next = terminals.keyFor(followed);
@@ -295,6 +321,7 @@ async function init() {
 
         initSettings(window.ipc?.DashboardIPC);
         const install = initInstall(window.ipc?.DashboardIPC);
+        const launch = initLaunch(window.ipc?.DashboardIPC, { openTerminal });
 
         if (window.ipc?.DashboardIPC) {
             try {
@@ -376,6 +403,8 @@ async function init() {
                 applyTerminals(list);
                 refreshGrid();
             },
+            onLaunchDone: launch?.onDone,
+            onEndDone: end?.onDone,
             onReady: () => {
                 if (status) status.innerText = "Connected to Agent Fleet";
             },
@@ -388,11 +417,12 @@ async function init() {
         // Not awaited, like the preferences. A list that changed while the
         // reply was on its way may be newer than the reply, so it asks again.
         const loadTerminals = async () => {
-            let list, changes;
+            let list, unavailable, changes;
             do {
                 changes = terminalChanges;
-                ({ terminals: list } = JSON.parse(await window.ipc.DashboardIPC.get_terminals()));
+                ({ terminals: list, unavailable } = JSON.parse(await window.ipc.DashboardIPC.get_terminals()));
             } while (changes !== terminalChanges);
+            launch?.setUnavailable(unavailable);
             applyTerminals(list);
             refreshGrid();
         };

@@ -23,6 +23,8 @@ export function initIPC(callbacks) {
         if (callbacks.onInstallOutput) pyloidEvent.listen('install-output', callbacks.onInstallOutput);
         if (callbacks.onInstallDone) pyloidEvent.listen('install-done', callbacks.onInstallDone);
         if (callbacks.onTerminalsChanged) pyloidEvent.listen('terminals-changed', callbacks.onTerminalsChanged);
+        if (callbacks.onLaunchDone) pyloidEvent.listen('launch-done', callbacks.onLaunchDone);
+        if (callbacks.onEndDone) pyloidEvent.listen('end-done', callbacks.onEndDone);
     }
 
     if (!dashboardIpc) {

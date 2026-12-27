@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from vauxhall.dashboard.ui_server import CONTENT_SECURITY_POLICY, UIServer, _bind
+from vauxhall.dashboard.ui_server import UIServer, _bind, content_security_policy
 
 
 @pytest.fixture
@@ -108,8 +108,29 @@ def test_serves_ui_files_with_fixed_types_and_the_csp(
 
     assert response.status == 200
     assert response.getheader("Content-Type") == content_type
-    assert response.getheader("Content-Security-Policy") == CONTENT_SECURITY_POLICY
+    assert response.getheader("Content-Security-Policy") == content_security_policy(
+        server.style_nonce
+    )
     assert response.getheader("Cache-Control") == "no-cache"
+
+
+def test_styles_need_the_nonce_of_this_server(server: UIServer, ui_dir: Path) -> None:
+    """The nonce admits the terminal's styles without admitting all inline ones.
+
+    Args:
+        server: The running server.
+        ui_dir: The directory to serve.
+    """
+    policy = get(server, "/").getheader("Content-Security-Policy") or ""
+    directives = dict(part.strip().split(" ", 1) for part in policy.split(";"))
+    other = UIServer(ui_dir, 0)
+    other.close(1.0)
+
+    assert directives["style-src"] == f"'self' 'nonce-{server.style_nonce}'"
+    assert directives["script-src"] == "'self'"
+    assert "unsafe-inline" not in policy
+    assert len(server.style_nonce) >= 22
+    assert server.style_nonce != other.style_nonce
 
 
 @pytest.mark.parametrize(

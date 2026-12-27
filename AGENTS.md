@@ -509,8 +509,9 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   macOS it would bind beside a program listening on `*:port` (`_bind`). Only `.html`, `.js`, `.css`, `.svg`,
   and `.png` files inside `ui/` are served, with fixed content types. Every
   response carries `Cache-Control: no-cache`, so edited modules load, and
-  `CONTENT_SECURITY_POLICY`: only the page's own scripts,
-  styles, and images, and no inline code, so markup takes no `style`
+  `content_security_policy`: only the page's own scripts,
+  styles, and images, and no inline code except `<style>` elements with the
+  server's `style_nonce`, so markup takes no `style`
   attribute and no inline script or handler (`ui_security.test.js`). Setting `element.style` from script is allowed.
   Pyloid injects its bridge with `runJavaScript`, which the policy doesn't
   govern. Navigation away from the page isn't blocked: that needs

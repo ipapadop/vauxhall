@@ -17,6 +17,7 @@ collect_ignore = (
         "test_ipc.py",
         "test_main.py",
         "test_settings_editor.py",
+        "test_terminal_socket.py",
         "test_ui_dispatch.py",
         "test_ui_server.py",
         "test_ui_state.py",

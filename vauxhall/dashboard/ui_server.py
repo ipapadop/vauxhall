@@ -5,6 +5,7 @@
 
 import asyncio
 import logging
+import secrets
 import socket
 import sys
 import threading
@@ -12,12 +13,9 @@ from pathlib import Path
 
 from aiohttp import web
 
-logger = logging.getLogger(__name__)
+from vauxhall.dashboard.terminal_socket import TerminalSocket
 
-CONTENT_SECURITY_POLICY = (
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
-    "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
-)
+logger = logging.getLogger(__name__)
 
 # Time for the loop to stop once cleanup ends or is cancelled.
 _STOP_GRACE_SECONDS = 0.1
@@ -31,6 +29,25 @@ _CONTENT_TYPES = {
     ".svg": "image/svg+xml",
     ".png": "image/png",
 }
+
+
+def content_security_policy(nonce: str) -> str:
+    """Return the policy for every response.
+
+    xterm.js adds ``<style>`` elements, which the nonce admits without allowing
+    every inline style.
+
+    Args:
+        nonce: The value that such an element's ``nonce`` must have.
+
+    Returns:
+        The header's value.
+    """
+    return (
+        f"default-src 'self'; script-src 'self'; style-src 'self' 'nonce-{nonce}'; "
+        "img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+        "form-action 'none'"
+    )
 
 
 def _bind(port: int) -> socket.socket:
@@ -68,23 +85,29 @@ def _bind(port: int) -> socket.socket:
 class UIServer:
     """Serves a directory's UI files over HTTP from a daemon thread."""
 
-    def __init__(self, directory: Path, port: int) -> None:
+    def __init__(
+        self, directory: Path, port: int, terminal: TerminalSocket | None = None
+    ) -> None:
         """Bind the port and start serving.
 
         Args:
             directory: The directory holding ``index.html`` and its assets.
             port: The port, or 0 for one the system picks.
+            terminal: Serves agent terminals at ``/terminal``, if available.
 
         Raises:
             OSError: The port can't be bound.
         """
         self._root = directory.resolve()
+        self.style_nonce = secrets.token_urlsafe(16)
         sock = _bind(port)
         self.url = f"http://127.0.0.1:{sock.getsockname()[1]}/index.html"
 
         app = web.Application()
+        if terminal is not None:
+            _add_terminal(app, terminal)
         app.router.add_get("/{path:.*}", self._handle)
-        app.on_response_prepare.append(_add_policy)
+        app.on_response_prepare.append(self._add_policy)
         self._runner = web.AppRunner(app, access_log=None)
         self._loop = asyncio.new_event_loop()
         try:
@@ -130,6 +153,19 @@ class UIServer:
             raise web.HTTPNotFound
         return web.FileResponse(path, headers={"Content-Type": content_type})
 
+    async def _add_policy(
+        self, _request: web.Request, response: web.StreamResponse
+    ) -> None:
+        """Add the content security policy, and no-cache so edits load, to responses.
+
+        Args:
+            _request: The request being answered.
+            response: The response about to be sent.
+        """
+        policy = content_security_policy(self.style_nonce)
+        response.headers["Content-Security-Policy"] = policy
+        response.headers["Cache-Control"] = "no-cache"
+
     def close(self, timeout: float) -> None:
         """Stop serving and release the port.
 
@@ -164,12 +200,21 @@ class UIServer:
             asyncio.get_running_loop().stop()
 
 
-async def _add_policy(_request: web.Request, response: web.StreamResponse) -> None:
-    """Add the content security policy, and no-cache so edits load, to responses.
+def _add_terminal(app: web.Application, terminal: TerminalSocket) -> None:
+    """Serve agent terminals, and hang them up when the server stops.
 
     Args:
-        _request: The request being answered.
-        response: The response about to be sent.
+        app: The application, before its catch-all route is added.
+        terminal: The terminals.
     """
-    response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
-    response.headers["Cache-Control"] = "no-cache"
+
+    async def close_terminals(_app: web.Application) -> None:
+        """Close every terminal, which the server would otherwise wait for.
+
+        Args:
+            _app: The application that stops.
+        """
+        await terminal.close_all()
+
+    app.router.add_get("/terminal", terminal.handle)
+    app.on_shutdown.append(close_terminals)

@@ -21,6 +21,7 @@ import io
 import os
 import secrets
 import shlex
+import signal
 import sys
 import termios
 from collections.abc import Mapping, Sequence
@@ -35,6 +36,7 @@ from diavlos import (
 )
 from diavlos.cli import RegistryFile
 from diavlos.cli import main as diavlos_cli
+from diavlos.command import Command
 
 PROGRAMS: dict[str, str] = {"claude": "claude", "codex": "codex", "gemini": "gemini"}
 
@@ -52,6 +54,25 @@ _DROPPED_VARIABLES = frozenset(
         "TMUX_PANE",
     }
 )
+
+
+class DefaultServerTransport(LocalTransport):
+    """Runs commands in the dashboard's own process, outside its enclosing tmux.
+
+    In a dashboard that runs inside tmux, ``TMUX`` would point the commands at
+    that tmux server, where the sessions of the child process look ended.
+    """
+
+    async def run(self, command: str | Command) -> str:
+        """Run a command against the default tmux server.
+
+        Args:
+            command: The command to run.
+
+        Returns:
+            Its standard output.
+        """
+        return await super().run(f"unset TMUX TMUX_PANE; {self._resolve(command)}")
 
 
 def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
@@ -133,16 +154,19 @@ async def _discard(
         error: The failure, which gets a note about a session left running.
     """
     for handle in handles:
+        # A cancellation too: an interrupt during the cleanup ends only its
+        # current step, and the session must still be ended or named.
         try:
             await diavlos.terminate_session(handle)
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             # diavlos records a cleanup before it starts, so it ends nothing
             # when the registry can't be written, such as on a full disk.
             kill = shlex.join(["tmux", "kill-session", "-t", f"={name}"])
             try:
                 await diavlos.transport.run(kill)
-            except Exception as exc:
-                error.add_note(f"(tmux session {name} may still run: {exc})")
+            except (Exception, asyncio.CancelledError) as exc:
+                reason = str(exc) or "interrupted"
+                error.add_note(f"(tmux session {name} may still run: {reason})")
 
 
 def _check_request(agent: str, directory: Path) -> None:
@@ -194,6 +218,32 @@ async def _create(registry: Path, agent: str, directory: Path) -> str:
             raise
 
 
+async def _create_or_explain(registry: Path, agent: str, directory: Path) -> str:
+    """Create a session, and keep the notes of an interrupted creation.
+
+    ``asyncio.run`` replaces the cancellation that an interrupt causes by a
+    bare ``KeyboardInterrupt``, which would lose them.
+
+    Args:
+        registry: The diavlos registry file.
+        agent: A key of ``PROGRAMS``.
+        directory: The agent's working directory.
+
+    Returns:
+        The session's handle.
+
+    Raises:
+        InterruptedError: If the creation was interrupted.
+    """
+    try:
+        return await _create(registry, agent, directory)
+    except asyncio.CancelledError as exc:
+        error = InterruptedError("Interrupted while creating the session")
+        for note in getattr(exc, "__notes__", []):
+            error.add_note(note)
+        raise error from exc
+
+
 def _handles(sessions: SessionRegistry) -> set[str]:
     """Return the handles of all recorded sessions, complete or not.
 
@@ -220,7 +270,8 @@ def _attach(registry: str, handle: str) -> int:
         The exit status.
     """
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-    return diavlos_cli(["--registry", registry, "attach", handle])
+    # Forms in which argparse reads no value that starts with "-" as an option.
+    return diavlos_cli([f"--registry={registry}", "attach", "--", handle])
 
 
 def _reason(error: BaseException) -> str:
@@ -252,10 +303,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             case ["create", registry, agent, directory]:
                 workspace = Path(directory).absolute()
                 _check_request(agent, workspace)
+                # The dashboard ends a slow creation with SIGINT, which a
+                # child inherits as ignored from a background shell job.
+                signal.signal(signal.SIGINT, signal.default_int_handler)
                 # diavlos reports a lock it waits for, and incomplete
                 # rollbacks, on stderr, which must hold only the reason.
                 with contextlib.redirect_stderr(io.StringIO()):
-                    handle = asyncio.run(_create(Path(registry), agent, workspace))
+                    handle = asyncio.run(
+                        _create_or_explain(Path(registry), agent, workspace)
+                    )
                 print(handle)
                 return 0
             case ["attach", registry, handle]:

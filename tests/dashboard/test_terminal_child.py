@@ -3,9 +3,7 @@
 
 """Tests for creating and attaching to agent terminals, on a private tmux server."""
 
-import asyncio
 import fcntl
-import json
 import os
 import pty
 import select
@@ -15,15 +13,14 @@ import signal
 import struct
 import subprocess
 import termios
-import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
 import pytest
-from diavlos import Diavlos, LocalTransport, SessionFactory, SessionStatus
-from diavlos.cli import RegistryFile
+from diavlos import SessionStatus
 
+from tests.dashboard.terminal_host import WAIT_SECONDS, TerminalHost, wait_until
 from vauxhall.dashboard.terminal_child import (
     PROGRAMS,
     attach_argv,
@@ -31,205 +28,6 @@ from vauxhall.dashboard.terminal_child import (
     create_argv,
     main,
 )
-
-WAIT_SECONDS = 15
-
-
-def _wait_until(condition: Callable[[], bool], what: str) -> None:
-    """Wait for a condition, failing the test when it never holds.
-
-    Args:
-        condition: The condition to poll.
-        what: Description for the failure.
-    """
-    deadline = time.monotonic() + WAIT_SECONDS
-    while not condition():
-        assert time.monotonic() < deadline, f"timed out waiting for {what}"
-        time.sleep(0.05)
-
-
-def _write_script(path: Path, body: str) -> None:
-    """Write an executable shell script.
-
-    Args:
-        path: The script file.
-        body: The commands after the interpreter line.
-    """
-    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
-    path.chmod(0o755)
-
-
-class TerminalHost:
-    """A private tmux server, registry, home, and ``PATH``."""
-
-    def __init__(self, root: Path, tmux: str) -> None:
-        """Name the locations.
-
-        Args:
-            root: Directory that holds everything.
-            tmux: The real tmux program.
-        """
-        self.root = root
-        self.programs = root / "bin"
-        self.home = root / "home"
-        self.registry = root / "state" / "sessions.json"
-        self.real_tmux = tmux
-        self.path = f"{self.programs}:{Path(tmux).parent}:/usr/bin:/bin"
-
-    def agent(self, body: str, name: str = "claude") -> None:
-        """Install a fake agent.
-
-        Args:
-            body: The commands it runs.
-            name: The program name.
-        """
-        _write_script(self.programs / name, body)
-
-    def fail_tmux(self, subcommand: str, first: str = ":") -> None:
-        """Make a tmux subcommand fail.
-
-        Args:
-            subcommand: The subcommand that fails, or several separated by ``|``.
-            first: A command to run before it fails.
-        """
-        real = shlex.quote(self.real_tmux)
-        _write_script(
-            self.programs / "tmux",
-            f'case "$1" in {subcommand}) {first}; echo refused >&2; exit 1;; esac\n'
-            f'exec {real} "$@"',
-        )
-
-    def tmux(self, *args: str) -> str:
-        """Run the real tmux against the private server.
-
-        Args:
-            *args: The tmux arguments.
-
-        Returns:
-            Its standard output, empty when it fails.
-        """
-        return subprocess.run(
-            [self.real_tmux, *args], capture_output=True, text=True, check=False
-        ).stdout.strip()
-
-    def create(self, directory: Path, agent: str = "claude") -> str:
-        """Create a session in a real child process.
-
-        Args:
-            directory: The working directory.
-            agent: The agent key.
-
-        Returns:
-            The handle.
-        """
-        result = subprocess.run(
-            create_argv(self.registry, agent, directory),
-            env=child_environment(os.environ),
-            cwd=self.root,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=60,
-        )
-        assert (result.returncode, result.stderr) == (0, "")
-        return result.stdout.strip()
-
-    def record(self, handle: str) -> dict:
-        """Read one registry record.
-
-        Args:
-            handle: The session handle.
-
-        Returns:
-            The record.
-        """
-        return json.loads(self.registry.read_text(encoding="utf-8"))["sessions"][handle]
-
-    def pane(self, handle: str) -> str:
-        """Read the text of a session's pane, with wrapped lines joined.
-
-        Args:
-            handle: The session handle.
-
-        Returns:
-            The text.
-        """
-        name = self.record(handle)["data"]["session_name"]
-        return self.tmux("capture-pane", "-p", "-J", "-t", f"={name}:")
-
-    def status(self, handle: str) -> SessionStatus:
-        """Ask diavlos for the status of a session.
-
-        Args:
-            handle: The session handle.
-
-        Returns:
-            The status.
-        """
-        sessions = RegistryFile(self.registry).read()
-        diavlos = Diavlos(LocalTransport(), SessionFactory(), sessions)
-        return asyncio.run(diavlos.session_status(handle))
-
-    def handles(self) -> list[str]:
-        """List every recorded session, complete or not.
-
-        Returns:
-            The handles.
-        """
-        return RegistryFile(self.registry).read().list_sessions(include_incomplete=True)
-
-    def close(self) -> None:
-        """End every session, then the tmux server."""
-        (self.programs / "tmux").unlink(missing_ok=True)
-
-        async def terminate_all() -> None:
-            """Release each recorded session."""
-            async with RegistryFile(self.registry).locked() as sessions:
-                diavlos = Diavlos(LocalTransport(), SessionFactory(), sessions)
-                for handle in sessions.list_sessions(include_incomplete=True):
-                    await diavlos.terminate_session(handle)
-
-        try:
-            if self.registry.exists():
-                self.registry.parent.chmod(0o700)
-                asyncio.run(terminate_all())
-        finally:
-            self.tmux("kill-server")
-
-
-@pytest.fixture
-def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TerminalHost]:
-    """Provide a terminal host that never reaches the user's tmux server.
-
-    Args:
-        tmp_path: Pytest temporary directory.
-        monkeypatch: Pytest monkeypatch fixture.
-
-    Yields:
-        The host.
-    """
-    tmux = shutil.which("tmux")
-    if tmux is None:
-        pytest.skip("tmux is not installed")
-    result = TerminalHost(tmp_path, tmux)
-    result.programs.mkdir()
-    result.home.mkdir()
-    # tmux starts login shells, whose system profile may replace PATH.
-    export = f"export PATH={shlex.quote(result.path)}\n"
-    for name in (".bash_profile", ".zshrc", ".config/fish/config.fish"):
-        startup = result.home / name
-        startup.parent.mkdir(parents=True, exist_ok=True)
-        startup.write_text(export, encoding="utf-8")
-    for name in ("TMUX", "TMUX_PANE", "ZDOTDIR", "XDG_CONFIG_HOME"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
-    monkeypatch.setenv("HOME", str(result.home))
-    monkeypatch.setenv("PATH", result.path)
-    monkeypatch.setenv("SHELL", shutil.which("bash") or "/bin/sh")
-    try:
-        yield result
-    finally:
-        result.close()
 
 
 def test_child_environment_drops_dashboard_settings() -> None:
@@ -278,7 +76,7 @@ def test_create_starts_the_agent_with_its_handle(
 
     handle = host.create(workspace)
 
-    _wait_until(seen.exists, "the agent to start")
+    wait_until(seen.exists, "the agent to start")
     directory, *environment = seen.read_text(encoding="utf-8").splitlines()
     assert directory == str(workspace)
     assert f"VAUXHALL_TUNNEL_SESSION={handle}" in environment
@@ -306,7 +104,7 @@ def test_a_missing_program_leaves_a_readable_terminal(
     assert main(["create", str(host.registry), "claude", str(host.root)]) == 0
 
     handle = capsys.readouterr().out.strip()
-    _wait_until(lambda: "not found" in host.pane(handle), "the shell's error")
+    wait_until(lambda: "not found" in host.pane(handle), "the shell's error")
     assert host.status(handle) is SessionStatus.ACTIVE
 
 
@@ -320,7 +118,7 @@ def test_the_session_ends_when_the_agent_exits_cleanly(host: TerminalHost) -> No
 
     handle = host.create(host.root, "gemini")
 
-    _wait_until(
+    wait_until(
         lambda: host.status(handle) is SessionStatus.VANISHED, "the session to end"
     )
 
@@ -367,12 +165,12 @@ def test_attach_and_hangup_leave_the_session_running(host: TerminalHost) -> None
 
             return check
 
-        _wait_until(drained(lambda: host.tmux("list-clients") != ""), "the client")
+        wait_until(drained(lambda: host.tmux("list-clients") != ""), "the client")
         # The resize signal reaches only the terminal's foreground process
         # group, so this also shows that attach took the controlling terminal.
         size = struct.pack("HHHH", 30, 101, 0, 0)
         fcntl.ioctl(controller, termios.TIOCSWINSZ, size)
-        _wait_until(
+        wait_until(
             drained(
                 lambda: (
                     host.tmux("list-windows", "-a", "-F", "#{window_width}") == "101"
@@ -381,7 +179,7 @@ def test_attach_and_hangup_leave_the_session_running(host: TerminalHost) -> None
             "the resize",
         )
         os.write(controller, b"typed text\r")
-        _wait_until(drained(lambda: "typed text" in host.pane(handle)), "the input")
+        wait_until(drained(lambda: "typed text" in host.pane(handle)), "the input")
 
         os.killpg(client.pid, signal.SIGHUP)
         client.wait(WAIT_SECONDS)
@@ -393,8 +191,36 @@ def test_attach_and_hangup_leave_the_session_running(host: TerminalHost) -> None
         os.close(controller)
         os.close(terminal)
 
-    _wait_until(lambda: host.tmux("list-clients") == "", "the client to leave")
+    wait_until(lambda: host.tmux("list-clients") == "", "the client to leave")
     assert host.status(handle) is SessionStatus.ACTIVE
+
+
+def test_attach_reads_no_value_as_an_option(tmp_path: Path) -> None:
+    """A registry path and a handle may start with "-".
+
+    Args:
+        tmp_path: Pytest temporary directory.
+    """
+    controller, terminal = pty.openpty()
+    try:
+        client = subprocess.Popen(
+            attach_argv(Path("-r"), "-h"),
+            stdin=terminal,
+            stdout=terminal,
+            stderr=subprocess.PIPE,
+            cwd=tmp_path,
+            env=child_environment(os.environ),
+            text=True,
+            start_new_session=True,
+        )
+        _, error = client.communicate(timeout=WAIT_SECONDS)
+    finally:
+        os.close(controller)
+        os.close(terminal)
+
+    assert client.returncode == 1
+    assert "No session has the handle '-h'" in error
+    assert (tmp_path / "-r.lock").exists()
 
 
 def test_attach_reports_a_missing_terminal(tmp_path: Path) -> None:
@@ -434,7 +260,7 @@ def test_a_directory_with_shell_syntax_is_not_run(
 
     host.create(workspace)
 
-    _wait_until(seen.exists, "the agent to start")
+    wait_until(seen.exists, "the agent to start")
     assert seen.read_bytes() == os.fsencode(f"{workspace}\n")
     assert not [path for path in host.root.rglob("*") if path.name in {"x", "y"}]
 
@@ -485,6 +311,113 @@ def test_a_session_that_cannot_be_ended_is_named(
     name = host.tmux("list-sessions", "-F", "#{session_name}")
     assert f"tmux session {name} may still run" in error
     assert len(error.splitlines()) == 1
+
+
+def _interrupt_create(host: TerminalHost) -> tuple[int, str]:
+    """Interrupt a real create while ``send-keys`` is slow.
+
+    Args:
+        host: The private terminal host, whose tmux touches ``sending``.
+
+    Returns:
+        The exit status and the standard error.
+    """
+    child = subprocess.Popen(
+        create_argv(host.registry, "claude", host.root),
+        env=child_environment(os.environ),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        wait_until((host.root / "sending").exists, "the agent's command")
+        child.send_signal(signal.SIGINT)
+        output, error = child.communicate(timeout=WAIT_SECONDS)
+    finally:
+        child.kill()
+        child.wait()
+    assert output == ""
+    return child.returncode, error
+
+
+def test_an_interrupted_create_leaves_no_session(host: TerminalHost) -> None:
+    """An interrupt ends the session and its record, and says so in one line.
+
+    Args:
+        host: The private terminal host.
+    """
+    host.tmux("new-session", "-d", "-s", "keeper", "cat")
+    host.fail_tmux(
+        "send-keys", f"touch {shlex.quote(str(host.root))}/sending; sleep 60"
+    )
+
+    assert _interrupt_create(host) == (1, "Interrupted while creating the session\n")
+
+    assert host.tmux("list-sessions", "-F", "#{session_name}") == "keeper"
+    assert host.handles() == []
+
+
+def test_an_interrupted_create_names_a_session_it_cannot_end(
+    host: TerminalHost,
+) -> None:
+    """The reason for an interrupted create keeps the note about its session.
+
+    Args:
+        host: The private terminal host.
+    """
+    sending = f"{shlex.quote(str(host.root))}/sending"
+    host.fail_tmux(
+        "send-keys|kill-session",
+        f'[ "$1" = kill-session ] || {{ touch {sending}; sleep 60; }}',
+    )
+
+    status, error = _interrupt_create(host)
+
+    name = host.tmux("list-sessions", "-F", "#{session_name}")
+    assert status == 1
+    assert error.startswith("Interrupted while creating the session (tmux session ")
+    assert f"tmux session {name} may still run" in error
+    assert len(error.splitlines()) == 1
+
+
+def test_an_interrupted_cleanup_names_the_session(host: TerminalHost) -> None:
+    """An interrupt that arrives after a failed start doesn't hide the session.
+
+    Args:
+        host: The private terminal host.
+    """
+    sending = f"{shlex.quote(str(host.root))}/sending"
+    host.fail_tmux(
+        "send-keys|kill-session",
+        f'[ "$1" = send-keys ] || [ -e {sending} ] || {{ touch {sending}; sleep 60; }}',
+    )
+
+    status, error = _interrupt_create(host)
+
+    name = host.tmux("list-sessions", "-F", "#{session_name}")
+    assert status == 1
+    assert f"tmux session {name} may still run" in error
+    assert len(error.splitlines()) == 1
+
+
+def test_create_can_be_interrupted_when_the_dashboard_ignores_interrupts(
+    host: TerminalHost,
+) -> None:
+    """A dashboard started in the background of a script ignores SIGINT.
+
+    Args:
+        host: The private terminal host.
+    """
+    host.fail_tmux(
+        "send-keys", f"touch {shlex.quote(str(host.root))}/sending; sleep 60"
+    )
+    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        assert _interrupt_create(host)[0] == 1
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    assert host.handles() == []
 
 
 @pytest.mark.parametrize(

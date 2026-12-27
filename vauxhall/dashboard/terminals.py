@@ -1,0 +1,489 @@
+# SPDX-FileCopyrightText: 2026 Yiannis Papadopoulos <2738325+ipapadop@users.noreply.github.com>
+# SPDX-License-Identifier: MIT
+
+"""Launch, list, and end agent sessions through diavlos, on a worker thread.
+
+This module imports diavlos, and ``terminal_child``, only on the worker, which
+runs only where both are available.
+"""
+
+import asyncio
+import dataclasses
+import importlib.util
+import logging
+import os
+import queue
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+from collections.abc import Callable
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from vauxhall.dashboard.terminal_links import Card, LinkTable, Terminal
+from vauxhall.hooks.agents import INSTALLERS
+
+if TYPE_CHECKING:
+    from diavlos import Diavlos, SessionRegistry
+
+logger = logging.getLogger(__name__)
+
+CLOSING = "The dashboard is closing"
+
+_Event = tuple[str, dict[str, object]]
+_Job = Callable[[], _Event | None]
+
+
+@dataclasses.dataclass(frozen=True)
+class Timing:
+    """The worker's intervals, in seconds.
+
+    Attributes:
+        poll: How long the worker idles before it reads the registry again.
+        create: How long a session may take to start.
+        grace: How long an interrupted creation may clean up. diavlos lets a
+            step finish for 10 seconds before it rolls back.
+    """
+
+    poll: float = 5
+    create: float = 60
+    grace: float = 20
+
+
+class Terminals:
+    """The sessions that Vauxhall launched, in the registry of ``diavlos-cli``.
+
+    The UI thread calls the public methods, which wait for neither the registry
+    lock nor a child process; only ``close`` waits, for a limited time. One
+    daemon thread runs the requests in order. It posts ``terminals-found``, a
+    list of ``Terminal``, after each request and each idle interval, and then
+    the request's ``launch-done`` or ``end-done``.
+
+    Attributes:
+        links: The link table, which the owner updates on the UI thread. The
+            worker never uses it.
+    """
+
+    def __init__(
+        self,
+        post: Callable[[str, object], None],
+        links: LinkTable,
+        *,
+        registry: Path | None = None,
+        launch: Callable[..., Any] = subprocess.Popen,
+        timing: Timing | None = None,
+    ) -> None:
+        """Initialize without starting the worker.
+
+        Args:
+            post: Posts an event without waiting; called from any thread.
+            links: The link table.
+            registry: The diavlos registry file, or ``None`` for that of
+                ``diavlos-cli``.
+            launch: Starts the child, with ``subprocess.Popen``'s arguments.
+            timing: The worker's intervals.
+        """
+        self.links = links
+        self._post = post
+        self._registry = registry
+        self._launch = launch
+        self._timing = timing or Timing()
+        self._jobs: queue.SimpleQueue[_Job | None] = queue.SimpleQueue()
+        self._thread: threading.Thread | None = None
+        self._unreadable = False
+        # Guards the fields below, which the worker shares with close().
+        self._lock = threading.Lock()
+        self._closing = False
+        self._child: Any = None
+        self._interrupted = False
+
+    @staticmethod
+    def unavailable_reason(
+        *,
+        platform: str = sys.platform,
+        which: Callable[[str], object | None] = shutil.which,
+        find_spec: Callable[[str], object | None] = importlib.util.find_spec,
+    ) -> str | None:
+        """Return why this machine can't open terminals.
+
+        Args:
+            platform: The platform.
+            which: Finds a program.
+            find_spec: Finds a module without importing it.
+
+        Returns:
+            The reason, or ``None`` if terminals are available.
+        """
+        if platform != "linux":
+            return "Terminals need Linux"
+        if which("tmux") is None:
+            return "Terminals need tmux"
+        if find_spec("diavlos") is None:
+            return "Terminals need the diavlos package"
+        return None
+
+    def registry_path(self) -> Path:
+        """Return the registry file. Needs diavlos.
+
+        Returns:
+            The path, in which diavlos expands ``~``.
+        """
+        if self._registry is not None:
+            return self._registry
+        from diavlos.cli import default_registry  # noqa: PLC0415
+
+        return default_registry()
+
+    def start(self) -> None:
+        """Start the worker, unless it runs or terminals are unavailable."""
+        if (
+            self._thread is not None
+            or self._closing
+            or self.unavailable_reason() is not None
+        ):
+            return
+        self._thread = threading.Thread(
+            target=self._work, name="terminals", daemon=True
+        )
+        self._thread.start()
+
+    def launch(self, agent: str, directory: Path) -> None:
+        """Start an agent in a new session, and post ``launch-done``.
+
+        Args:
+            agent: The agent's key in ``INSTALLERS``.
+            directory: The agent's working directory.
+        """
+        self._request("launch-done", None, partial(self._create, agent, directory))
+
+    def end(self, handle: str) -> None:
+        """End a session that Vauxhall launched, and post ``end-done``.
+
+        Args:
+            handle: The session's handle.
+        """
+
+        def end() -> str:
+            """End the session.
+
+            Returns:
+                Its handle.
+            """
+            asyncio.run(_end(self.registry_path(), handle))
+            return handle
+
+        self._request("end-done", handle, end)
+
+    def save_link(self, terminal: Terminal) -> None:
+        """Save a terminal's current card in its registry record.
+
+        Args:
+            terminal: The terminal.
+        """
+        handle, card = terminal.handle, terminal.card
+
+        def save() -> None:
+            """Save the card as it was at the request."""
+            asyncio.run(_save_card(self.registry_path(), handle, card))
+
+        self._jobs.put(save)
+
+    def close(self, timeout: float) -> None:
+        """Stop the worker. Sessions keep running.
+
+        A creation in progress is interrupted, so that it ends its unfinished
+        session, and killed if it outlives the timeout. Requests that already
+        wait for the worker still run if there is time, except launches.
+
+        Args:
+            timeout: Seconds to wait.
+        """
+        with self._lock:
+            self._closing = True
+        if self._thread is None:
+            return
+        self._interrupt()
+        self._jobs.put(None)
+        self._thread.join(timeout)
+        if self._thread.is_alive():
+            logger.warning("Terminal requests were still running at shutdown")
+            with self._lock:
+                if self._child is not None:
+                    self._child.kill()
+
+    def _request(
+        self, event: str, handle: str | None, action: Callable[[], str]
+    ) -> None:
+        """Queue an action whose outcome is posted, or post why it can't run.
+
+        Args:
+            event: The event that reports the outcome.
+            handle: The handle to report when the action fails.
+            action: The action, which returns the handle to report.
+        """
+
+        def job() -> _Event:
+            """Run the action.
+
+            Returns:
+                The event.
+            """
+            try:
+                return event, {"ok": True, "handle": action(), "error": None}
+            except Exception as exc:
+                logger.exception("A terminal request failed")
+                error = " ".join(str(exc).split()) or type(exc).__name__
+                return event, {"ok": False, "handle": handle, "error": error}
+
+        # Here too, because tmux may have been installed since the first start.
+        self.start()
+        if self._thread is None:
+            error = self.unavailable_reason() or CLOSING
+            self._post(event, {"ok": False, "handle": handle, "error": error})
+        else:
+            self._jobs.put(job)
+
+    def _work(self) -> None:
+        """Run the queued jobs until ``close``. The worker thread's target."""
+        job: _Job | None = _no_job
+        while job is not None:
+            try:
+                self._run(job)
+            except Exception:
+                logger.exception("A terminal job failed")
+            try:
+                job = self._jobs.get(timeout=self._timing.poll)
+            except queue.Empty:
+                job = _no_job
+
+    def _run(self, job: _Job) -> None:
+        """Run one job, then post the terminals and the job's event.
+
+        Args:
+            job: The job.
+        """
+        try:
+            event = job()
+        finally:
+            self._post("terminals-found", self._read())
+        if event is not None:
+            self._post(*event)
+
+    def _read(self) -> list[Terminal]:
+        """List the running terminals, or none if the registry can't be read.
+
+        Returns:
+            The terminals.
+        """
+        try:
+            terminals = asyncio.run(_running_terminals(self.registry_path()))
+        except Exception as exc:
+            if not self._unreadable:
+                logger.warning("Could not read the diavlos registry: %s", exc)
+            self._unreadable = True
+            return []
+        self._unreadable = False
+        return terminals
+
+    def _create(self, agent: str, directory: Path) -> str:
+        """Create a session in a child process.
+
+        Args:
+            agent: The agent's key.
+            directory: The agent's working directory.
+
+        Returns:
+            The session's handle.
+
+        Raises:
+            RuntimeError: If no session started.
+        """
+        from vauxhall.dashboard.terminal_child import (  # noqa: PLC0415
+            child_environment,
+            create_argv,
+        )
+
+        argv = create_argv(self.registry_path(), agent, directory)
+        with self._lock:
+            if self._closing:
+                raise RuntimeError(CLOSING)
+            # A session of its own, so that Ctrl+C in the dashboard's terminal
+            # doesn't add a second interrupt, which would end the cleanup.
+            child = self._child = self._launch(
+                argv,
+                env=child_environment(os.environ),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                errors="replace",
+                start_new_session=True,
+            )
+            self._interrupted = False
+        try:
+            return self._wait(child)
+        finally:
+            with self._lock:
+                self._child = None
+
+    def _wait(self, child: Any) -> str:  # noqa: ANN401
+        """Wait for a creation, interrupting one that takes too long.
+
+        Args:
+            child: The child process.
+
+        Returns:
+            The session's handle.
+
+        Raises:
+            RuntimeError: If no session started.
+        """
+        late = ""
+        try:
+            output, error = child.communicate(timeout=self._timing.create)
+        except subprocess.TimeoutExpired:
+            late = f"Timed out after {self._timing.create:g} seconds: "
+            self._interrupt()
+            try:
+                output, error = child.communicate(timeout=self._timing.grace)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                output, error = child.communicate()
+        if child.returncode == 0:
+            return output.strip()
+        if child.returncode == -signal.SIGKILL:
+            reason = "The launch was killed, so its tmux session may still run"
+        else:
+            # An interrupt while the child still imports leaves a traceback.
+            reason = (error.splitlines() or [f"Exit status {child.returncode}"])[-1]
+        raise RuntimeError(late + reason)
+
+    def _interrupt(self) -> None:
+        """Ask the running creation, if any, to clean up and exit.
+
+        Only once, because a second interrupt would end the cleanup.
+        """
+        with self._lock:
+            if self._child is not None and not self._interrupted:
+                self._interrupted = True
+                self._child.send_signal(signal.SIGINT)
+
+
+def _no_job() -> None:
+    """Do nothing, so that the worker only reads the registry."""
+
+
+def _diavlos(sessions: "SessionRegistry") -> "Diavlos":
+    """Return an entry point for the local sessions of a registry.
+
+    Args:
+        sessions: The registry.
+
+    Returns:
+        The entry point.
+    """
+    from diavlos import Diavlos, SessionFactory  # noqa: PLC0415
+
+    from vauxhall.dashboard.terminal_child import (  # noqa: PLC0415
+        DefaultServerTransport,
+    )
+
+    return Diavlos(DefaultServerTransport(), SessionFactory(), sessions)
+
+
+def _launched(handle: str, record: dict[str, Any] | None) -> Terminal | None:
+    """Interpret a registry record.
+
+    Args:
+        handle: The record's handle.
+        record: The record, or ``None`` if there is none.
+
+    Returns:
+        The terminal, or ``None`` if Vauxhall didn't launch the session on this
+        machine. diavlos saves ``user_data`` just after it activates a record,
+        so a session that is still starting is left out too.
+    """
+    match record:
+        case {
+            "data": {"host": None, "workspace": str(workspace)},
+            "user_data": {"vauxhall": {"agent": str(agent), **launched}},
+        } if agent in INSTALLERS:
+            card = None
+            match launched.get("card"):
+                case [str(name), str(session_id)]:
+                    card = (name, session_id)
+            return Terminal(handle, agent, INSTALLERS[agent].agent, workspace, card)
+    return None
+
+
+async def _running_terminals(registry: Path) -> list[Terminal]:
+    """List the launched sessions that run, without taking the registry lock.
+
+    Args:
+        registry: The registry file.
+
+    Returns:
+        The terminals.
+    """
+    from diavlos import SessionStatus  # noqa: PLC0415
+    from diavlos.cli import RegistryFile  # noqa: PLC0415
+
+    sessions = RegistryFile(registry).read()
+    diavlos = _diavlos(sessions)
+    terminals = []
+    for handle in sessions.list_sessions():
+        terminal = _launched(handle, sessions.get_session(handle))
+        if terminal is None:
+            continue
+        try:
+            # Not get_session(), which deletes the record of an ended session.
+            status = await diavlos.session_status(handle)
+        except Exception as exc:
+            # No answer doesn't mean that the agent has ended.
+            logger.debug("Could not check session %s: %s", handle, exc)
+            status = SessionStatus.ACTIVE
+        if status is SessionStatus.ACTIVE:
+            terminals.append(terminal)
+    return terminals
+
+
+async def _end(registry: Path, handle: str) -> None:
+    """End a launched session and remove its record.
+
+    Args:
+        registry: The registry file.
+        handle: The session's handle.
+
+    Raises:
+        ValueError: If Vauxhall didn't launch the session.
+    """
+    from diavlos.cli import RegistryFile  # noqa: PLC0415
+
+    async with RegistryFile(registry).locked() as sessions:
+        if _launched(handle, sessions.get_session(handle)) is None:
+            msg = "Vauxhall didn't launch this session"
+            raise ValueError(msg)
+        await _diavlos(sessions).terminate_session(handle)
+
+
+async def _save_card(registry: Path, handle: str, card: Card | None) -> None:
+    """Record the card of a launched session, if the session still has a record.
+
+    Args:
+        registry: The registry file.
+        handle: The session's handle.
+        card: The card.
+    """
+    from diavlos.cli import RegistryFile  # noqa: PLC0415
+
+    async with RegistryFile(registry).locked() as sessions:
+        record = sessions.get_session(handle)
+        if record is None or _launched(handle, record) is None:
+            logger.debug("Not saving the card of session %s, which is gone", handle)
+            return
+        user_data = record["user_data"]
+        launched = {**user_data["vauxhall"], "card": None if card is None else [*card]}
+        sessions.set_user_data(handle, {**user_data, "vauxhall": launched})

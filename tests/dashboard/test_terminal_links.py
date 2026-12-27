@@ -1,0 +1,220 @@
+# SPDX-FileCopyrightText: 2026 Yiannis Papadopoulos <2738325+ipapadop@users.noreply.github.com>
+# SPDX-License-Identifier: MIT
+
+"""Tests for the rules that link agent cards to launched terminals."""
+
+import copy
+import json
+
+import pytest
+
+from vauxhall.dashboard.terminal_links import Card, LinkTable, Terminal
+
+
+def _terminal(handle: str = "h1", card: Card | None = None) -> Terminal:
+    """Build a terminal of Claude Code.
+
+    Args:
+        handle: The session handle.
+        card: The linked card.
+
+    Returns:
+        The terminal.
+    """
+    return Terminal(handle, "claude", "Claude Code", "/work", card)
+
+
+def _table(*terminals: Terminal) -> LinkTable:
+    """Build a table.
+
+    Args:
+        *terminals: Its terminals.
+
+    Returns:
+        The table.
+    """
+    table = LinkTable()
+    table.replace(terminals or [_terminal()])
+    return table
+
+
+def _event(session: str = "s1", handle: str | None = "h1", **changes: object) -> dict:
+    """Build telemetry.
+
+    Args:
+        session: The session ID.
+        handle: The reported handle, or ``None`` to report none.
+        **changes: Values that replace top-level ones, or ``end_reason``.
+
+    Returns:
+        The telemetry.
+    """
+    details = {"status": "x"}
+    if handle is not None:
+        details["tunnel_session"] = handle
+    if "end_reason" in changes:
+        details["end_reason"] = str(changes.pop("end_reason"))
+    return {
+        "agent": "Claude Code",
+        "session_id": session,
+        "state": "Thinking",
+        "details": details,
+        **changes,
+    }
+
+
+def _cards(table: LinkTable) -> dict[str, Card | None]:
+    """Return the card of each terminal.
+
+    Args:
+        table: The table.
+
+    Returns:
+        The cards by handle.
+    """
+    return {entry["handle"]: entry["card"] for entry in table.snapshot()}
+
+
+def test_the_first_matching_event_links_its_card() -> None:
+    """A known handle and the right agent link once; later events change nothing."""
+    table = _table()
+
+    _, changed = table.observe(_event())
+    _, again = table.observe(_event())
+
+    assert changed == _terminal(card=("Claude Code", "s1"))
+    assert again is None
+    assert table.snapshot() == [
+        {
+            "handle": "h1",
+            "agent": "claude",
+            "name": "Claude Code",
+            "workspace": "/work",
+            "card": ("Claude Code", "s1"),
+        }
+    ]
+    json.dumps(table.snapshot())
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        _event(handle="other"),
+        _event(handle=None),
+        _event(agent="Codex"),
+        _event(state="Idle", end_reason="clear"),
+    ],
+    ids=["unknown handle", "no handle", "another agent", "replaced session"],
+)
+def test_other_events_link_nothing(event: dict) -> None:
+    """Only a live card of the launched agent is linked.
+
+    Args:
+        event: The telemetry.
+    """
+    table = _table()
+
+    assert table.observe(event)[1] is None
+    assert _cards(table) == {"h1": None}
+
+
+@pytest.mark.parametrize("handle", ["h1", "other", None])
+def test_the_handle_never_leaves_the_backend(handle: str | None) -> None:
+    """The handle is removed from a copy of the telemetry.
+
+    Args:
+        handle: The reported handle.
+    """
+    event = _event(handle=handle)
+    original = copy.deepcopy(event)
+
+    forwarded, _ = _table().observe(event)
+
+    assert forwarded == _event(handle=None)
+    assert event == original
+
+
+def test_telemetry_without_details_passes_through() -> None:
+    """Details are optional."""
+    event = {"agent": "Claude Code", "session_id": "s1", "state": "Idle"}
+
+    assert _table().observe(event) == (event, None)
+
+
+def test_a_second_card_does_not_take_the_link() -> None:
+    """An agent started by the launched agent inherits its handle."""
+    table = _table(_terminal(card=("Claude Code", "s1")))
+
+    assert table.observe(_event("s2"))[1] is None
+    assert table.observe(_event("s2", state="Idle", end_reason="clear"))[1] is None
+    assert _cards(table) == {"h1": ("Claude Code", "s1")}
+
+
+def test_a_card_has_one_terminal() -> None:
+    """A session resumed in a second terminal stays with the first."""
+    table = _table(_terminal(card=("Claude Code", "s1")), _terminal("h2"))
+
+    assert table.observe(_event(handle="h2"))[1] is None
+
+    table.replace([_terminal("h2")])
+    assert table.observe(_event(handle="h2"))[1] is not None
+
+
+@pytest.mark.parametrize("reason", ["clear", "resume"])
+@pytest.mark.parametrize("handle", ["h1", None])
+def test_a_replaced_session_hands_over_its_terminal(
+    reason: str, handle: str | None
+) -> None:
+    """The next matching event links after the linked card is removed.
+
+    Args:
+        reason: The end reason.
+        handle: The handle that the final event reports.
+    """
+    table = _table(_terminal(card=("Claude Code", "s1")))
+
+    _, released = table.observe(_event(handle=handle, state="Idle", end_reason=reason))
+    assert released == _terminal()
+
+    _, linked = table.observe(_event("s2"))
+    assert linked == _terminal(card=("Claude Code", "s2"))
+
+
+@pytest.mark.parametrize(
+    "changes", [{"state": "Idle", "end_reason": "exit"}, {"end_reason": "clear"}]
+)
+def test_other_ends_keep_the_link(changes: dict) -> None:
+    """Only an idle event of a replaced session releases the terminal.
+
+    Args:
+        changes: The event's differences.
+    """
+    table = _table(_terminal(card=("Claude Code", "s1")))
+
+    assert table.observe(_event(**changes))[1] is None
+    assert _cards(table) == {"h1": ("Claude Code", "s1")}
+
+
+def test_replace_keeps_changes_made_since_the_registry_was_read() -> None:
+    """Neither a new link nor a released one is undone by an older reading."""
+    linked, released = ("Claude Code", "s1"), ("Claude Code", "s2")
+    table = _table(_terminal(), _terminal("h2", released))
+    table.observe(_event())
+    table.observe(_event("s2", handle="h2", state="Idle", end_reason="clear"))
+
+    changed = table.replace([_terminal(), _terminal("h2", released)])
+
+    assert not changed
+    assert _cards(table) == {"h1": linked, "h2": None}
+
+
+def test_replace_reports_changes_and_drops_ended_terminals() -> None:
+    """A terminal comes with its saved card, and goes when it is no longer listed."""
+    table = LinkTable()
+    saved = _terminal(card=("Claude Code", "s1"))
+
+    assert table.replace([saved])
+    assert _cards(table) == {"h1": ("Claude Code", "s1")}
+    assert not table.replace([saved])
+    assert table.replace([])
+    assert table.snapshot() == []

@@ -75,13 +75,18 @@ async function init() {
     // event, so the target is reset and focus returned in one place. An opener
     // evicted while the dialog was open, or in a card that is now hidden or
     // filtered out, hands focus to the grid: a hidden control can't take focus.
+    // A terminal button hidden because its terminal ended hands it to its card.
     const canTakeFocus = (control) =>
         control?.isConnected && control.closest('.agent-card')?.style.display !== 'none';
+    const focusTarget = (opener) => {
+        if (!canTakeFocus(opener)) return grid;
+        return opener.hidden ? opener.closest('.agent-card').querySelector('.agent-workspace') : opener;
+    };
     const dialogTarget = (dialog) => {
         const target = { key: null, opener: null };
         dialog?.addEventListener('close', () => {
             target.key = null;
-            (canTakeFocus(target.opener) ? target.opener : grid).focus?.();
+            focusTarget(target.opener).focus?.();
             target.opener = null;
         });
         return target;
@@ -166,11 +171,10 @@ async function init() {
     const terminals = createTerminals(fleet, { openTerminal });
 
     // Updates the terminals' cards. The open pane stays with its terminal when
-    // another card takes over, and leaves a terminal that is gone.
+    // another card takes over, and with one that ended until the user leaves.
     const applyTerminals = (list) => {
         const key = historyTarget.key;
-        const shown = terminalTab.handle;
-        const followed = shown ?? (isPlaceholder(agents[key]) ? terminals.handleFor(key) : null);
+        const followed = terminalTab.handle ?? (isPlaceholder(agents[key]) ? terminals.handleFor(key) : null);
         terminals.apply(list);
         if (menuTarget.key && !agents[menuTarget.key]) closeMenu();
         if (!key) return;
@@ -184,7 +188,6 @@ async function init() {
         }
         terminalTab.retarget(terminals.handleFor(historyTarget.key));
         if (terminalTab.handle === null && !agents[historyTarget.key]) closeModal();
-        else if (shown !== null && terminalTab.handle === null) announceInPane('The terminal has closed');
     };
 
     // Re-applies the filter, sort, and totals after the cards change.

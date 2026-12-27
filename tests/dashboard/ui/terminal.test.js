@@ -340,7 +340,7 @@ test('taking control sends keystrokes and focuses the terminal', async (t) => {
 
     assert.deepEqual(page.controls, [{ handle: 'h1', token: 'token-1', controlling: true }]);
     assert.deepEqual(page.visible(), ['Release control', 'Release keyboard']);
-    assert.match(page.status(), /^Controlling/);
+    assert.equal(page.said.at(-1), 'Controlling: keystrokes go to the agent. Ctrl+Shift+F6 leaves the terminal.');
     assert.equal(page.terminals[0].options.disableStdin, false);
     assert.equal(page.terminals[0].focused, 1);
 
@@ -380,9 +380,41 @@ for (const [name, control_terminal] of [
         assert.deepEqual(page.visible(), ['Take control']);
         assert.equal(page.terminals[0].options.disableStdin, true);
         assert.equal(page.sockets[0].sent.length, 1);
-        assert.equal(errors.mock.callCount(), name === 'fails' ? 1 : 0);
+        assert.equal(errors.mock.callCount(), name === 'fails' ? 2 : 0);
     });
 }
+
+test('a control call that fails is followed by a release, whose result is ignored', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const calls = [];
+    const page = setup(t, {
+        ipc: {
+            control_terminal: async (payload) => {
+                calls.push(JSON.parse(payload));
+                throw new Error('bridge gone');
+            },
+        },
+    });
+    await takeControl(page);
+
+    // The backend may have granted control before the answer was lost.
+    assert.deepEqual(calls, [
+        { handle: 'h1', token: 'token-1', controlling: true },
+        { handle: 'h1', token: 'token-1', controlling: false },
+    ]);
+    assert.equal(page.status(), `Could not take control. ${VIEWING}`);
+});
+
+test('a repeated refusal clears the status first, so it is announced again', async (t) => {
+    const page = setup(t, { ipc: { control_terminal: async () => '{"ok": false}' } });
+    await takeControl(page);
+
+    page.byId('terminal-take-control').click();
+    await settle();
+
+    const refusal = `Could not take control. ${VIEWING}`;
+    assert.deepEqual(page.said.slice(-3), [refusal, '', refusal]);
+});
 
 test('a second click while control is asked for asks once', async (t) => {
     const page = setup(t);
@@ -400,7 +432,7 @@ test('a late answer to a control call does not change the next attachment', asyn
     const page = setup(t, { ipc: { control_terminal: () => new Promise((resolve) => answers.push(resolve)) } });
     await connect(page);
     page.byId('terminal-take-control').click();
-    page.tab.retarget('h2');
+    page.tab.show('h2');
     await settle();
     page.sockets[1].accept();
     page.sockets[1].output('second');
@@ -424,8 +456,8 @@ test('control granted after the agent exited is ignored', async (t) => {
     answer('{"ok": true}');
     await settle();
 
-    assert.equal(page.status(), 'The agent has exited');
-    assert.deepEqual(page.visible(), []);
+    assert.equal(page.status(), 'The terminal has closed');
+    assert.deepEqual(page.visible(), ['Reconnect']);
 });
 
 test('while viewing, keys keep their meaning in the page', async (t) => {
@@ -470,14 +502,16 @@ for (const [name, leave] of [
     ['losing the terminal', (page) => page.tab.retarget(null)],
 ]) {
     test(`${name} closes the socket and the terminal`, async (t) => {
+        // The last output of an agent that exited stays on show.
+        const kept = name === 'losing the terminal';
         const page = setup(t);
         await takeControl(page);
 
         leave(page);
 
         assert.equal(page.sockets[0].closed, true);
-        assert.equal(page.terminals[0].disposed, true);
-        assert.equal(page.byId('terminal-screen').children.length, 0);
+        assert.equal(page.terminals[0].disposed, !kept);
+        assert.equal(page.byId('terminal-screen').children.length > 0, kept);
     });
 
     test(`${name} before xterm.js has loaded opens no socket`, async (t) => {
@@ -556,7 +590,7 @@ test('the same terminal keeps its socket, and another replaces it', async (t) =>
     assert.equal(page.sockets[0].closed, false);
     assert.match(page.status(), /^Controlling/);
 
-    page.tab.retarget('h2');
+    page.tab.show('h2');
     await settle();
     assert.equal(page.sockets[0].closed, true);
     assert.deepEqual(page.opened, ['h1', 'h2']);
@@ -564,43 +598,86 @@ test('the same terminal keeps its socket, and another replaces it', async (t) =>
     assert.equal(page.status(), VIEWING);
 });
 
-test('the end of the agent stays on show until the user leaves the tab', async (t) => {
+/** Ends the terminal's attachment, as the backend reports it. */
+const closeTerminal = (page) => page.sockets.at(-1).onmessage({ data: '{"exited": true}' });
+
+test('a terminal that closes while its agent runs can be reconnected', async (t) => {
     const page = setup(t);
     await takeControl(page);
 
-    page.sockets[0].onmessage({ data: '{"exited": true}' });
-    page.sockets[0].onclose?.();
-    page.tab.retarget(null);
-    page.setVisibility('hidden');
-    page.setVisibility('visible');
-    await settle();
+    // The attachment also ends when the user presses tmux's detach key.
+    closeTerminal(page);
+    page.sockets[0].onclose();
+    page.tab.retarget('h1');
 
-    assert.equal(page.said.at(-1), 'The agent has exited');
-    assert.equal(page.status(), 'The agent has exited');
-    assert.deepEqual(page.visible(), []);
-    assert.equal(page.terminals[0].disposed, false);
+    assert.equal(page.said.at(-1), 'The terminal has closed');
+    assert.deepEqual(page.visible(), ['Reconnect']);
     assert.equal(page.terminals[0].options.disableStdin, true);
-    assert.equal(page.tab.handle, 'h1');
-    assert.equal(page.byId('modal-tabs').hidden, false);
-    assert.equal(page.sockets.length, 1);
 
-    page.byId('modal-timeline-tab').click();
-    assert.equal(page.tab.handle, null);
-    assert.equal(page.byId('modal-tabs').hidden, true);
-    assert.equal(page.returns(), 1);
+    page.byId('terminal-reconnect').click();
+    await settle();
+    assert.equal(page.sockets.length, 2);
+    assert.equal(page.status(), VIEWING);
 });
 
-test('a terminal that leaves the list returns to the timeline', async (t) => {
+for (const [name, lose] of [
+    ['after the terminal closed', (page) => {
+        closeTerminal(page);
+        page.byId('terminal-reconnect').focus();
+        page.tab.retarget(null);
+        assert.equal(page.focused.at(-1), 'modal-terminal-tab');
+    }],
+    ['before the terminal closed', (page) => {
+        page.tab.retarget(null);
+        closeTerminal(page);
+    }],
+    ['after the connection failed', (page) => {
+        page.sockets[0].drop();
+        page.tab.retarget(null);
+    }],
+    ['because the card has another terminal', (page) => page.tab.retarget('h2')],
+    ['while the window is hidden', (page) => {
+        page.setVisibility('hidden');
+        page.tab.retarget(null);
+    }],
+]) {
+    test(`a terminal that leaves the list ${name} says that the agent exited, until the user leaves the tab`, async (t) => {
+        const page = setup(t);
+        await takeControl(page);
+
+        lose(page);
+        const said = page.said.length;
+        page.tab.retarget(null);
+        page.setVisibility('hidden');
+        page.setVisibility('visible');
+        page.tab.retarget('h2');
+        await settle();
+
+        assert.equal(page.status(), 'The agent has exited');
+        assert.equal(page.said.length, said);
+        assert.deepEqual(page.visible(), []);
+        assert.equal(page.sockets.length, 1);
+        assert.equal(page.sockets[0].closed || page.sockets[0].readyState === 3, true);
+        assert.equal(page.tab.handle, 'h1');
+        assert.equal(page.byId('modal-tabs').hidden, false);
+
+        page.byId('modal-timeline-tab').click();
+        assert.equal(page.tab.handle, null);
+        assert.equal(page.returns(), 1);
+        page.byId('modal-terminal-tab').click();
+        assert.equal(page.tab.handle, 'h2');
+    });
+}
+
+test('leaving an exited terminal hides the tabs, and focus stays in the pane', async (t) => {
     const page = setup(t);
     await takeControl(page);
+    page.tab.retarget(null);
     page.document.activeElement = page.terminals[0].input;
 
-    page.tab.retarget(null);
+    page.byId('modal-timeline-tab').click();
 
-    assert.equal(page.tab.handle, null);
-    assert.equal(page.returns(), 1);
-    assert.equal(page.byId('modal-timeline-panel').hidden, false);
-    // The focused terminal is gone, so focus moves to what is left.
+    assert.equal(page.byId('modal-tabs').hidden, true);
     assert.equal(page.focused.at(-1), 'modal-history-body');
 });
 
@@ -626,7 +703,7 @@ test('an unexpected close offers to reconnect, view-only', async (t) => {
 test('a socket that was left reports nothing', async (t) => {
     const page = setup(t);
     await connect(page);
-    page.tab.retarget('h2');
+    page.tab.show('h2');
     await settle();
 
     page.sockets[0].onclose?.();

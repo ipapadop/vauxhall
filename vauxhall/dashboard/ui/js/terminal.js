@@ -9,7 +9,8 @@
  */
 
 const VIEWING = 'Viewing: keystrokes are not sent';
-const CONTROLLING = 'Controlling: keystrokes go to the agent';
+const CONTROLLING = 'Controlling: keystrokes go to the agent. Ctrl+Shift+F6 leaves the terminal.';
+const CLOSED = 'The terminal has closed';
 const EXITED = 'The agent has exited';
 const DISCONNECTED = 'Terminal disconnected';
 
@@ -114,9 +115,11 @@ export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass
 
     let available = null; // The handle that the Terminal tab opens.
     let shown = null; // The handle on show, or null on the timeline.
-    // The connection to the terminal on show. `ended` is '' until it is over,
-    // then 'exited' or 'failed'.
+    // The connection to the terminal on show. `ended` is '' until it is over.
+    // Then it is 'closed' or 'failed', or 'exited' once the terminal is gone.
     let attachment = null;
+    const newAttachment = () => ({ handle: shown, token: '', live: false, asking: false, controlling: false, ended: '' });
+    const isRunning = (mine) => attachment === mine && !mine.ended;
 
     const render = () => {
         const focused = document.activeElement;
@@ -134,7 +137,7 @@ export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass
         takeButton.disabled = !live;
         releaseButton.hidden = !controlling;
         keyboardButton.hidden = !controlling;
-        reconnectButton.hidden = ended !== 'failed';
+        reconnectButton.hidden = ended !== 'failed' && ended !== 'closed';
         // A hidden control loses focus to the page behind the pane.
         if (focused?.closest?.('[hidden]')) {
             if (onTerminal) terminalTab.focus();
@@ -159,7 +162,6 @@ export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass
     };
 
     const end = (mine, ended, message) => {
-        if (attachment !== mine || mine.ended) return;
         mine.ended = ended;
         setControlling(mine, false);
         mine.socket?.close();
@@ -172,6 +174,8 @@ export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass
             return JSON.parse(await ipc.control_terminal(JSON.stringify({ handle, token, controlling }))).ok === true;
         } catch (err) {
             console.error('Failed to change control of the terminal:', err);
+            // The backend may have granted control before the answer was lost.
+            if (controlling) requestControl({ handle, token }, false);
             return false;
         }
     };
@@ -180,9 +184,11 @@ export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass
         const mine = attachment;
         if (!mine?.live || mine.asking) return;
         mine.asking = true;
+        // Cleared first, so a repeated refusal is announced again.
+        announce('');
         const granted = await requestControl(mine, true);
         mine.asking = false;
-        if (attachment !== mine || mine.ended) return;
+        if (!isRunning(mine)) return;
         setControlling(mine, granted);
         announce(granted ? CONTROLLING : `Could not take control. ${VIEWING}`);
         render();
@@ -253,9 +259,11 @@ export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass
             socket.send(JSON.stringify({ token: mine.token, rows, cols }));
         };
         socket.onmessage = ({ data }) => {
-            if (attachment !== mine || mine.ended) return;
+            if (!isRunning(mine)) return;
             if (typeof data === 'string') {
-                if (JSON.parse(data).exited === true) end(mine, 'exited', EXITED);
+                // The user may only have detached from tmux: the agent exited
+                // once its terminal leaves the list.
+                if (JSON.parse(data).exited === true) end(mine, 'closed', CLOSED);
                 return;
             }
             mine.terminal.write(new Uint8Array(data));
@@ -265,19 +273,21 @@ export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass
                 render();
             }
         };
-        socket.onclose = () => end(mine, 'failed', DISCONNECTED);
+        socket.onclose = () => {
+            if (isRunning(mine)) end(mine, 'failed', DISCONNECTED);
+        };
     };
 
     const attach = async () => {
         detach();
         if (document.visibilityState === 'hidden') return;
-        const mine = attachment = { handle: shown, token: '', live: false, asking: false, controlling: false, ended: '' };
+        const mine = attachment = newAttachment();
         announce(VIEWING);
         try {
             const xterm = await loadXterm();
-            if (attachment !== mine) return;
+            if (!isRunning(mine)) return;
             const opened = JSON.parse(await ipc.open_terminal(mine.handle));
-            if (attachment !== mine) return;
+            if (!isRunning(mine)) return;
             if (!opened.ok) {
                 end(mine, 'failed', opened.error);
                 return;
@@ -287,7 +297,7 @@ export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass
             connect(mine);
         } catch (err) {
             console.error('Failed to open the terminal:', err);
-            end(mine, 'failed', DISCONNECTED);
+            if (isRunning(mine)) end(mine, 'failed', DISCONNECTED);
         }
     };
 
@@ -328,7 +338,7 @@ export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass
         render();
     });
     document.addEventListener('visibilitychange', () => {
-        if (shown === null || attachment?.ended === 'exited') return;
+        if (shown === null || ['closed', 'exited'].includes(attachment?.ended)) return;
         if (document.visibilityState === 'hidden') detach();
         else attach();
         render();
@@ -353,16 +363,19 @@ export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass
         },
 
         /**
-         * Sets the terminal that the pane's card has now. Without one, a
-         * terminal on show gives way to the timeline, unless it says that the
-         * agent exited.
+         * Sets the terminal that the pane's card has now. When that isn't the
+         * one on show, its agent has exited: the tab says so, and keeps the
+         * last output, until the user leaves it.
          * @param {string | null} [handle] - The terminal's handle, if any.
          */
         retarget(handle = null) {
             available = handle;
-            if (shown !== null && handle === null && attachment?.ended !== 'exited') showTimeline();
-            else if (shown !== null && handle !== null && handle !== shown) showTerminal(handle);
-            else render();
+            if (shown !== null && handle !== shown && attachment?.ended !== 'exited') {
+                attachment ??= newAttachment();
+                end(attachment, 'exited', EXITED);
+            } else {
+                render();
+            }
         },
 
         /** Leaves the terminal because the pane closed. */

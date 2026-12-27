@@ -107,12 +107,33 @@ test('a terminal without a card has a placeholder that opens it', (t) => {
     assert.equal(card.querySelector('.log-area').textContent, 'No telemetry yet');
     assert.equal(card.querySelector('.agent-name').textContent, 'Claude Code');
     assert.equal(card.querySelector('.agent-workspace').textContent, '/home/user/project');
-    assert.match(card.querySelector('.agent-workspace').getAttribute('aria-label'), /^Open terminal for Claude Code/);
     assert.equal(card.querySelector('.terminal-btn').hidden, false);
     card.click();
     card.querySelector('.terminal-btn').click();
     assert.deepEqual(opened.map(([handle]) => handle), ['h1', 'h1']);
     assert.deepEqual(panes, []);
+});
+
+test('placeholders are told apart by a short part of the handle, without the card key', (t) => {
+    const { terminals, grid } = setup(t);
+    const handles = ['3f2a91c0-1111-4111-8111-111111111111', '9b7de402-2222-4222-8222-222222222222'];
+
+    terminals.apply(handles.map((handle) => terminal({ handle })));
+
+    const names = [...grid.children].map((card) => [
+        card.getAttribute('aria-label'),
+        ...[...card.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')),
+    ]);
+    assert.deepEqual(names[0], [
+        'Claude Code terminal 3f2a91c0',
+        'Open pane for Claude Code in /home/user/project, terminal 3f2a91c0',
+        'Open terminal 3f2a91c0 for Claude Code in /home/user/project',
+        'Options for Claude Code in /home/user/project, terminal 3f2a91c0',
+    ]);
+    assert.equal(new Set(names.flat()).size, 8);
+    assert.equal(grid.children[0].querySelector('.agent-session').textContent, 'No session yet · terminal 3f2a91c0');
+    assert.ok(!grid.innerHTML.includes('terminal:'));
+    assert.ok(!grid.innerHTML.includes(handles[0]));
 });
 
 test('a placeholder shows names and paths as text', (t) => {
@@ -345,27 +366,72 @@ test('a pane on a placeholder\'s empty timeline follows the first card', async (
     assert.equal(page.document.querySelectorAll('.history-item').length, 1);
 });
 
-test('a terminal that ends returns its linked card to the timeline', async (t) => {
+test('a terminal that ends says so, and leaves its linked card\'s timeline', async (t) => {
     const page = await boot(t, [LINKED]);
     page.listeners['agent-update'](event('s1'));
     agents[KEY].querySelector('.terminal-btn').click();
 
     page.listeners['terminals-changed']([]);
 
+    assert.equal(page.tab(), 'Terminal');
+    assert.equal(page.byId('terminal-status').textContent, 'The agent has exited');
+    page.byId('modal-timeline-tab').click();
     assert.equal(page.isOpen(), true);
-    assert.equal(page.tab(), 'Timeline');
     assert.equal(page.byId('modal-tabs').hidden, true);
-    assert.equal(page.byId('modal-copy-status').textContent, 'The terminal has closed');
     assert.equal(page.document.querySelectorAll('.history-item').length, 1);
 });
 
-test('a terminal that ends closes the pane of its placeholder', async (t) => {
+test('a terminal that ends keeps its placeholder\'s pane until the user leaves the tab', async (t) => {
     const page = await boot(t, [terminal()]);
     agents[PLACEHOLDER].click();
 
     page.listeners['terminals-changed']([]);
 
+    assert.equal(PLACEHOLDER in agents, false);
+    assert.equal(page.isOpen(), true);
+    assert.equal(page.byId('terminal-status').textContent, 'The agent has exited');
+    page.byId('modal-timeline-tab').click();
     assert.equal(page.isOpen(), false);
+});
+
+for (const [name, list, update] of [['linked card', [LINKED], true], ['placeholder', [terminal()], false]]) {
+    test(`denylisting the agent of a ${name} closes its pane`, async (t) => {
+        const page = await boot(t, list);
+        if (update) page.listeners['agent-update'](event('s1'));
+        document.querySelector('.terminal-btn').click();
+
+        page.listeners['settings-changed']({ stale_threshold: 120, max_active_agents: 100, agent_denylist: ['Claude Code'] });
+        page.listeners['terminals-changed']([]);
+
+        assert.equal(page.isOpen(), false);
+        assert.deepEqual(Object.keys(agents), []);
+    });
+}
+
+test('closing the pane after the terminal ended focuses the card, or the grid when it is not shown', async (t) => {
+    const page = await boot(t, [LINKED]);
+    page.listeners['agent-update'](event('s1'));
+    const focused = [];
+    const card = agents[KEY];
+    for (const selector of ['.terminal-btn', '.agent-workspace']) card.querySelector(selector).focus = () => focused.push(selector);
+    page.byId('agent-grid').focus = () => focused.push('grid');
+    const close = () => page.document.querySelector('.close-btn').click();
+
+    card.querySelector('.terminal-btn').click();
+    close();
+    assert.deepEqual(focused.splice(0), ['.terminal-btn']);
+
+    card.querySelector('.terminal-btn').click();
+    page.listeners['terminals-changed']([]);
+    close();
+    assert.deepEqual(focused.splice(0), ['.agent-workspace']);
+
+    page.listeners['terminals-changed']([LINKED]);
+    card.querySelector('.terminal-btn').click();
+    page.listeners['terminals-changed']([]);
+    card.style.display = 'none';
+    close();
+    assert.deepEqual(focused, ['grid']);
 });
 
 test('an evicted card closes its pane, and leaves a placeholder', async (t) => {

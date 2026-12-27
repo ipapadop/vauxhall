@@ -133,6 +133,8 @@ export function createCard(data, openPaneCallback, openMenuCallback) {
 
 /**
  * Creates the card that stands in for a terminal whose agent has no card yet.
+ * It shows the start of the handle, a UUID, which tells apart two placeholders
+ * for the same agent and workspace.
  * @param {object} data - The agent's name, its workspace, and the terminal's handle.
  * @param {string} data.agent - The agent's published name.
  * @param {string} data.workspace - The directory the agent started in.
@@ -143,19 +145,21 @@ export function createCard(data, openPaneCallback, openMenuCallback) {
  * @returns {HTMLElement} The created card.
  */
 export function createPlaceholder({ agent, workspace, handle }, openTerminalCallback, openMenuCallback) {
-    const card = createCard(
-        { agent, workspace, session_id: `terminal:${handle}`, env: 'local' }, openTerminalCallback, openMenuCallback,
-    );
+    const card = createCard({ agent, workspace, env: 'local' }, openTerminalCallback, openMenuCallback);
+    const shortHandle = handle.slice(0, 8);
+    const name = (selector, text) => card.querySelector(selector).setAttribute('aria-label', text);
     card.dataset.placeholder = 'true';
     card.dataset.lastSeen = String(Date.now());
     card.title = 'Click to open the terminal';
-    card.querySelector('.agent-session').textContent = 'No session yet';
+    card.setAttribute('aria-label', `${agent} terminal ${shortHandle}`);
+    card.querySelector('.agent-session').textContent = `No session yet · terminal ${shortHandle}`;
     card.querySelector('.status-badge').textContent = 'Terminal';
     card.querySelector('.log-area').textContent = 'No telemetry yet';
     card.querySelector('.last-seen-timer').textContent = '';
-    const workspaceButton = card.querySelector('.agent-workspace');
-    workspaceButton.title = 'Open the terminal';
-    workspaceButton.setAttribute('aria-label', card.querySelector('.terminal-btn').getAttribute('aria-label'));
+    card.querySelector('.agent-workspace').title = 'Open the terminal';
+    name('.agent-workspace', `Open pane for ${agent} in ${workspace}, terminal ${shortHandle}`);
+    name('.terminal-btn', `Open terminal ${shortHandle} for ${agent} in ${workspace}`);
+    name('.menu-icon', `Options for ${agent} in ${workspace}, terminal ${shortHandle}`);
     showTerminalButton(card, openTerminalCallback);
     return card;
 }

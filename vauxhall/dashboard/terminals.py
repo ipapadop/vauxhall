@@ -18,7 +18,8 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable, Iterable
+from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -33,8 +34,16 @@ logger = logging.getLogger(__name__)
 
 CLOSING = "The dashboard is closing"
 
+# How long the release of ended sessions waits for the registry lock. It is
+# tried again at the next poll, so it needn't hold up the worker.
+_RELEASE_LOCK_SECONDS = 1
+
 _Event = tuple[str, dict[str, object]]
 _Job = Callable[[], _Event | None]
+
+
+class TerminalError(Exception):
+    """A request failed for a reason that the message explains."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -59,8 +68,12 @@ class Terminals:
     The UI thread calls the public methods, which wait for neither the registry
     lock nor a child process; only ``close`` waits, for a limited time. One
     daemon thread runs the requests in order. It posts ``terminals-found``, a
-    list of ``Terminal``, after each request and each idle interval, and then
-    the request's ``launch-done`` or ``end-done``.
+    list of ``Terminal``, after each request and each idle interval, unless the
+    registry can't be read, and then the request's ``launch-done`` or
+    ``end-done``.
+
+    When idle, it also releases what diavlos keeps for launched sessions that
+    have ended, and tries again to end those that a request failed to end.
 
     Attributes:
         links: The link table, which the owner updates on the UI thread. The
@@ -93,7 +106,10 @@ class Terminals:
         self._timing = timing or Timing()
         self._jobs: queue.SimpleQueue[_Job | None] = queue.SimpleQueue()
         self._thread: threading.Thread | None = None
+        # Used by the worker only.
         self._unreadable = False
+        self._releasable: list[str] = []
+        self._unreleased: set[str] = set()
         # Guards the fields below, which the worker shares with close().
         self._lock = threading.Lock()
         self._closing = False
@@ -234,9 +250,8 @@ class Terminals:
             try:
                 return event, {"ok": True, "handle": action(), "error": None}
             except Exception as exc:
-                logger.exception("A terminal request failed")
-                error = " ".join(str(exc).split()) or type(exc).__name__
-                return event, {"ok": False, "handle": handle, "error": error}
+                _log_failure(exc)
+                return event, {"ok": False, "handle": handle, "error": _line(exc)}
 
         # Here too, because tmux may have been installed since the first start.
         self.start()
@@ -248,16 +263,13 @@ class Terminals:
 
     def _work(self) -> None:
         """Run the queued jobs until ``close``. The worker thread's target."""
-        job: _Job | None = _no_job
+        job: _Job | None = self._release_ended
         while job is not None:
-            try:
-                self._run(job)
-            except Exception:
-                logger.exception("A terminal job failed")
+            self._run(job)
             try:
                 job = self._jobs.get(timeout=self._timing.poll)
             except queue.Empty:
-                job = _no_job
+                job = self._release_ended
 
     def _run(self, job: _Job) -> None:
         """Run one job, then post the terminals and the job's event.
@@ -265,28 +277,62 @@ class Terminals:
         Args:
             job: The job.
         """
+        event = None
         try:
             event = job()
-        finally:
-            self._post("terminals-found", self._read())
+        except Exception as exc:
+            _log_failure(exc)
+        terminals = self._read()
+        if terminals is not None:
+            self._post_safely("terminals-found", terminals)
         if event is not None:
-            self._post(*event)
+            self._post_safely(*event)
 
-    def _read(self) -> list[Terminal]:
-        """List the running terminals, or none if the registry can't be read.
+    def _post_safely(self, name: str, data: object) -> None:
+        """Post an event, so that a failure loses only that event.
 
-        Returns:
-            The terminals.
+        Args:
+            name: The event name.
+            data: The payload.
         """
         try:
-            terminals = asyncio.run(_running_terminals(self.registry_path()))
+            self._post(name, data)
+        except Exception:
+            logger.exception("Could not post %s", name)
+
+    def _read(self) -> list[Terminal] | None:
+        """List the terminals, and note the sessions to release at the next poll.
+
+        Returns:
+            The terminals, or ``None`` if the registry can't be read.
+        """
+        try:
+            terminals, self._releasable = asyncio.run(
+                _read_terminals(self.registry_path())
+            )
         except Exception as exc:
             if not self._unreadable:
-                logger.warning("Could not read the diavlos registry: %s", exc)
+                logger.warning("Could not read the diavlos registry: %s", _line(exc))
             self._unreadable = True
-            return []
+            self._releasable = []
+            return None
         self._unreadable = False
         return terminals
+
+    def _release_ended(self) -> None:
+        """Release the sessions that the last reading found ended or half-ended."""
+        if not self._releasable:
+            return
+        try:
+            failures = asyncio.run(_release(self.registry_path(), self._releasable))
+        except TimeoutError:
+            return
+        except Exception as exc:
+            failures = dict.fromkeys(self._releasable, exc)
+        for handle, exc in failures.items():
+            if handle not in self._unreleased:
+                logger.warning("Could not release session %s: %s", handle, _line(exc))
+        self._unreleased = set(failures)
 
     def _create(self, agent: str, directory: Path) -> str:
         """Create a session in a child process.
@@ -299,7 +345,7 @@ class Terminals:
             The session's handle.
 
         Raises:
-            RuntimeError: If no session started.
+            TerminalError: If no session started.
         """
         from vauxhall.dashboard.terminal_child import (  # noqa: PLC0415
             child_environment,
@@ -309,7 +355,7 @@ class Terminals:
         argv = create_argv(self.registry_path(), agent, directory)
         with self._lock:
             if self._closing:
-                raise RuntimeError(CLOSING)
+                raise TerminalError(CLOSING)
             # A session of its own, so that Ctrl+C in the dashboard's terminal
             # doesn't add a second interrupt, which would end the cleanup.
             child = self._child = self._launch(
@@ -339,7 +385,7 @@ class Terminals:
             The session's handle.
 
         Raises:
-            RuntimeError: If no session started.
+            TerminalError: If no session started.
         """
         late = ""
         try:
@@ -359,7 +405,7 @@ class Terminals:
         else:
             # An interrupt while the child still imports leaves a traceback.
             reason = (error.splitlines() or [f"Exit status {child.returncode}"])[-1]
-        raise RuntimeError(late + reason)
+        raise TerminalError(late + reason)
 
     def _interrupt(self) -> None:
         """Ask the running creation, if any, to clean up and exit.
@@ -372,8 +418,28 @@ class Terminals:
                 self._child.send_signal(signal.SIGINT)
 
 
-def _no_job() -> None:
-    """Do nothing, so that the worker only reads the registry."""
+def _line(error: Exception) -> str:
+    """Return an error as one line.
+
+    Args:
+        error: The error.
+
+    Returns:
+        The line.
+    """
+    return " ".join(str(error).split()) or type(error).__name__
+
+
+def _log_failure(error: Exception) -> None:
+    """Log a failed request, with a traceback only if it shows a bug.
+
+    Args:
+        error: The failure.
+    """
+    if isinstance(error, (TerminalError, OSError)):
+        logger.warning("A terminal request failed: %s", _line(error))
+    else:
+        logger.error("A terminal request failed", exc_info=error)
 
 
 def _diavlos(sessions: "SessionRegistry") -> "Diavlos":
@@ -419,27 +485,33 @@ def _launched(handle: str, record: dict[str, Any] | None) -> Terminal | None:
     return None
 
 
-async def _running_terminals(registry: Path) -> list[Terminal]:
-    """List the launched sessions that run, without taking the registry lock.
+async def _read_terminals(registry: Path) -> tuple[list[Terminal], list[str]]:
+    """Read the launched sessions, without taking the registry lock.
 
     Args:
         registry: The registry file.
 
     Returns:
-        The terminals.
+        The terminals, and the handles of the sessions to release. A session
+        that a request failed to end is in both: its agent may still run.
     """
     from diavlos import SessionStatus  # noqa: PLC0415
     from diavlos.cli import RegistryFile  # noqa: PLC0415
 
     sessions = RegistryFile(registry).read()
     diavlos = _diavlos(sessions)
-    terminals = []
-    for handle in sessions.list_sessions():
-        terminal = _launched(handle, sessions.get_session(handle))
-        if terminal is None:
+    terminals, releasable = [], []
+    for handle in sessions.list_sessions(include_incomplete=True):
+        record = sessions.get_session(handle)
+        terminal = _launched(handle, record)
+        if record is None or terminal is None or record["state"] == "creating":
+            continue
+        if record["state"] == "cleanup_pending":
+            terminals.append(terminal)
+            releasable.append(handle)
             continue
         try:
-            # Not get_session(), which deletes the record of an ended session.
+            # Not get_session(), which releases an ended session without the lock.
             status = await diavlos.session_status(handle)
         except Exception as exc:
             # No answer doesn't mean that the agent has ended.
@@ -447,7 +519,91 @@ async def _running_terminals(registry: Path) -> list[Terminal]:
             status = SessionStatus.ACTIVE
         if status is SessionStatus.ACTIVE:
             terminals.append(terminal)
-    return terminals
+        elif status is SessionStatus.VANISHED:
+            releasable.append(handle)
+    return terminals, releasable
+
+
+@asynccontextmanager
+async def _locked(registry: Path) -> AsyncGenerator["SessionRegistry"]:
+    """Hold the registry lock, and explain the errors of diavlos.
+
+    Args:
+        registry: The registry file.
+
+    Yields:
+        The registry.
+
+    Raises:
+        TerminalError: If diavlos fails.
+    """
+    from diavlos import DiavlosError  # noqa: PLC0415
+    from diavlos.cli import RegistryFile  # noqa: PLC0415
+
+    try:
+        async with RegistryFile(registry).locked() as sessions:
+            yield sessions
+    except DiavlosError as exc:
+        raise TerminalError(_line(exc)) from exc
+
+
+async def _terminate(sessions: "SessionRegistry", handle: str) -> None:
+    """End a session in any state and remove its record.
+
+    Args:
+        sessions: The registry, whose lock is held.
+        handle: The session's handle.
+
+    Raises:
+        TerminalError: If something of the session is left.
+    """
+    from diavlos import SessionCleanupError  # noqa: PLC0415
+
+    try:
+        await _diavlos(sessions).terminate_session(handle)
+    except SessionCleanupError as exc:
+        # Its own message leaves out the reasons.
+        reasons = "; ".join(str(failure.error) for failure in exc.failures)
+        msg = f"{exc}: {reasons}"
+        raise TerminalError(msg) from exc
+
+
+async def _release(registry: Path, handles: Iterable[str]) -> dict[str, Exception]:
+    """Release the launched sessions that have ended or are half-ended.
+
+    Args:
+        registry: The registry file.
+        handles: The candidates, which may have changed since they were read.
+
+    Returns:
+        The error for each session that couldn't be checked or released.
+
+    Raises:
+        TimeoutError: If another process keeps the registry lock.
+    """
+    from diavlos import SessionStatus  # noqa: PLC0415
+
+    failures: dict[str, Exception] = {}
+    async with (
+        asyncio.timeout(_RELEASE_LOCK_SECONDS) as limit,
+        _locked(registry) as (sessions),
+    ):
+        # Only the wait for the lock is limited.
+        limit.reschedule(None)
+        for handle in handles:
+            record = sessions.get_session(handle)
+            if record is None or _launched(handle, record) is None:
+                continue
+            try:
+                if (
+                    record["state"] == "cleanup_pending"
+                    or await _diavlos(sessions).session_status(handle)
+                    is SessionStatus.VANISHED
+                ):
+                    await _terminate(sessions, handle)
+            except Exception as exc:
+                failures[handle] = exc
+    return failures
 
 
 async def _end(registry: Path, handle: str) -> None:
@@ -458,15 +614,13 @@ async def _end(registry: Path, handle: str) -> None:
         handle: The session's handle.
 
     Raises:
-        ValueError: If Vauxhall didn't launch the session.
+        TerminalError: If Vauxhall didn't launch the session, or it can't be ended.
     """
-    from diavlos.cli import RegistryFile  # noqa: PLC0415
-
-    async with RegistryFile(registry).locked() as sessions:
+    async with _locked(registry) as sessions:
         if _launched(handle, sessions.get_session(handle)) is None:
             msg = "Vauxhall didn't launch this session"
-            raise ValueError(msg)
-        await _diavlos(sessions).terminate_session(handle)
+            raise TerminalError(msg)
+        await _terminate(sessions, handle)
 
 
 async def _save_card(registry: Path, handle: str, card: Card | None) -> None:
@@ -477,9 +631,7 @@ async def _save_card(registry: Path, handle: str, card: Card | None) -> None:
         handle: The session's handle.
         card: The card.
     """
-    from diavlos.cli import RegistryFile  # noqa: PLC0415
-
-    async with RegistryFile(registry).locked() as sessions:
+    async with _locked(registry) as sessions:
         record = sessions.get_session(handle)
         if record is None or _launched(handle, record) is None:
             logger.debug("Not saving the card of session %s, which is gone", handle)

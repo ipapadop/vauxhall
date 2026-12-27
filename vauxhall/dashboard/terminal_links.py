@@ -40,6 +40,7 @@ class LinkTable:
     def __init__(self) -> None:
         """Start with no terminal."""
         self._terminals: dict[str, Terminal] = {}
+        self._released: dict[str, Card] = {}
 
     def replace(self, terminals: Iterable[Terminal]) -> bool:
         """Take a new list of running terminals.
@@ -58,6 +59,9 @@ class LinkTable:
             known = self._terminals.get(terminal.handle)
             card = terminal.card if known is None else known.card
             current[terminal.handle] = dataclasses.replace(terminal, card=card)
+        self._released = {
+            handle: card for handle, card in self._released.items() if handle in current
+        }
         changed = current != self._terminals
         self._terminals = current
         return changed
@@ -70,7 +74,9 @@ class LinkTable:
         An unlinked terminal takes the first card that reports its handle and
         its agent. It keeps that card, although an agent started by the
         launched one inherits the handle, until the card's session is replaced.
-        A card never has two terminals.
+        It doesn't take that card back at once, because hooks run at the same
+        time and an event can arrive after its session's last one. A card never
+        has two terminals.
 
         Args:
             telemetry: The validated telemetry, which isn't changed.
@@ -88,6 +94,7 @@ class LinkTable:
         if telemetry["state"] == "Idle" and details.get("end_reason") in _REPLACED:
             if linked is not None:
                 linked.card = None
+                self._released[linked.handle] = card
             return telemetry, linked
         terminal = self._terminals.get(handle) if isinstance(handle, str) else None
         if (
@@ -95,6 +102,7 @@ class LinkTable:
             or terminal is None
             or terminal.card is not None
             or terminal.name != telemetry["agent"]
+            or self._released.get(terminal.handle) == card
         ):
             return telemetry, None
         terminal.card = card

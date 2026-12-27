@@ -13,7 +13,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ from diavlos import (
 from diavlos.cli import RegistryFile, default_registry
 
 from tests.dashboard.terminal_host import WAIT_SECONDS, TerminalHost, wait_until
+from vauxhall.dashboard import terminals as backend
 from vauxhall.dashboard.terminal_links import LinkTable, Terminal
 from vauxhall.dashboard.terminals import Terminals, Timing
 
@@ -104,6 +105,71 @@ def _held_lock(host: TerminalHost) -> Iterator[None]:
     with host.registry.with_name("sessions.json.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+def _kill(host: TerminalHost, handle: str) -> None:
+    """End a session's tmux session behind diavlos's back.
+
+    Args:
+        host: The private terminal host.
+        handle: The session's handle.
+    """
+    host.tmux("kill-session", "-t", f"={host.record(handle)['data']['session_name']}")
+
+
+def _leftovers(handle: str) -> list[Path]:
+    """List what diavlos keeps in /tmp for a session.
+
+    Args:
+        handle: The session's handle.
+
+    Returns:
+        The directories.
+    """
+    return list(Path("/tmp").glob(f"diavlos-session-*{handle}*"))  # noqa: S108
+
+
+def _logged(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """List Vauxhall's log records.
+
+    Args:
+        caplog: Pytest log capture fixture.
+
+    Returns:
+        The records.
+    """
+    return [record for record in caplog.records if record.name.startswith("vauxhall")]
+
+
+def _once_ready(
+    ready: Callable[[int], bool],
+    start: Callable[..., subprocess.Popen[str]] = subprocess.Popen,
+) -> Callable[..., subprocess.Popen[str]]:
+    """Make a launch whose timeout starts only when the child is waiting.
+
+    Args:
+        ready: Tells from the child's process ID whether it waits.
+        start: Starts the child.
+
+    Returns:
+        The launch function.
+    """
+
+    def launch(argv: list[str], **kwargs: Any) -> subprocess.Popen[str]:  # noqa: ANN401
+        """Start the child and wait until it is ready.
+
+        Args:
+            argv: The command.
+            **kwargs: The options.
+
+        Returns:
+            The child.
+        """
+        child = start(argv, **kwargs)
+        wait_until(lambda: ready(child.pid), "the child")
+        return child
+
+    return launch
 
 
 def _create_elsewhere(host: TerminalHost, user_data: object = None) -> str:
@@ -208,21 +274,88 @@ def test_a_malformed_saved_card_is_ignored(host: TerminalHost, card: object) -> 
         assert [terminal.card for terminal in posted.wait("terminals-found")] == [None]
 
 
-def test_a_session_that_ends_disappears(host: TerminalHost) -> None:
-    """The idle worker reads the registry again, and keeps the record.
+def test_an_ended_session_is_released(host: TerminalHost) -> None:
+    """A finished agent leaves no record or directory, and others are left alone.
 
     Args:
         host: The private terminal host.
     """
     host.agent("exec cat")
-    handle = host.create(host.root)
+    ended, starting = host.create(host.root), host.create(host.root)
+    other = _create_elsewhere(host)
+    data = json.loads(host.registry.read_text(encoding="utf-8"))
+    data["sessions"][starting]["state"] = "creating"
+    host.registry.write_text(json.dumps(data), encoding="utf-8")
+    assert _leftovers(ended)
     posted = Posted()
     with _running(host, posted, timing=Timing(poll=0.05)):
-        assert len(posted.wait("terminals-found")) == 1
-        host.tmux("kill-server")
+        assert [found.handle for found in posted.wait("terminals-found")] == [ended]
+        for handle in (ended, starting, other):
+            _kill(host, handle)
         wait_until(lambda: ("terminals-found", []) in posted.events, "the end")
+        wait_until(lambda: ended not in host.handles(), "the release")
+        time.sleep(0.3)
 
-    assert host.handles() == [handle]
+    assert host.handles() == [starting, other]
+    assert not _leftovers(ended)
+    assert _leftovers(other)
+
+
+def test_only_a_session_that_still_looks_ended_is_released(host: TerminalHost) -> None:
+    """The status is checked again under the lock.
+
+    Args:
+        host: The private terminal host.
+    """
+    host.agent("exec cat")
+    running, other = host.create(host.root), _create_elsewhere(host)
+    _kill(host, other)
+
+    failures = asyncio.run(backend._release(host.registry, [running, other, "gone"]))
+
+    assert failures == {}
+    assert host.handles() == [running, other]
+    assert host.status(running) is SessionStatus.ACTIVE
+
+
+def test_a_registry_that_breaks_before_a_release_is_logged_once(
+    host: TerminalHost, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The failure is reported for the session that waits for its release.
+
+    Args:
+        host: The private terminal host.
+        caplog: Pytest log capture fixture.
+    """
+    host.registry.parent.mkdir()
+    host.registry.write_text("not JSON", encoding="utf-8")
+    terminals = Terminals(Posted(), LinkTable(), registry=host.registry)
+    terminals._releasable = ["h1"]
+
+    terminals._release_ended()
+    terminals._release_ended()
+    host.registry.unlink()
+
+    (record,) = _logged(caplog)
+    assert record.getMessage().startswith("Could not release session h1: ")
+
+
+def test_releasing_does_not_wait_long_for_the_registry(host: TerminalHost) -> None:
+    """Terminals are still tracked while another process holds the lock.
+
+    Args:
+        host: The private terminal host.
+    """
+    host.agent("exec cat")
+    ended = host.create(host.root)
+    _kill(host, ended)
+    posted = Posted()
+    with _running(host, posted, timing=Timing(poll=0.05)):
+        with _held_lock(host):
+            for _ in range(3):
+                assert posted.wait("terminals-found") == []
+            assert host.handles() == [ended]
+        wait_until(lambda: host.handles() == [], "the release")
 
 
 def test_a_session_that_cannot_be_checked_stays_listed(host: TerminalHost) -> None:
@@ -232,7 +365,7 @@ def test_a_session_that_cannot_be_checked_stays_listed(host: TerminalHost) -> No
         host: The private terminal host.
     """
     host.agent("exec cat")
-    host.create(host.root)
+    handle = host.create(host.root)
     real = shlex.quote(host.real_tmux)
     tmux = host.programs / "tmux"
     tmux.write_text(
@@ -241,8 +374,11 @@ def test_a_session_that_cannot_be_checked_stays_listed(host: TerminalHost) -> No
     )
     tmux.chmod(0o755)
     posted = Posted()
-    with _running(host, posted):
-        assert len(posted.wait("terminals-found")) == 1
+    with _running(host, posted, timing=Timing(poll=0.05)):
+        for _ in range(4):
+            assert len(posted.wait("terminals-found")) == 1
+
+    assert host.handles() == [handle]
 
 
 def test_a_dashboard_inside_tmux_uses_the_default_server(
@@ -289,16 +425,23 @@ def test_requests_do_not_wait_for_the_registry(host: TerminalHost) -> None:
         assert not posted.wait("end-done")["ok"]
 
 
-def test_a_failed_launch_reports_the_reason(host: TerminalHost) -> None:
-    """The child's line on standard error is the reason.
+def test_a_failed_launch_reports_the_reason(
+    host: TerminalHost, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The child's line on standard error is the reason, logged without traceback.
 
     Args:
         host: The private terminal host.
+        caplog: Pytest log capture fixture.
     """
     posted = Posted()
     with _running(host, posted) as terminals:
         terminals.launch("claude", host.root / "missing")
         done = posted.wait("launch-done")
+
+    (record,) = _logged(caplog)
+    assert (record.levelno, record.exc_info) == (logging.WARNING, None)
+    assert done["error"] in record.getMessage()
 
     assert not done["ok"]
     assert done["handle"] is None
@@ -330,6 +473,34 @@ def test_a_launch_that_cannot_start_is_reported(host: TerminalHost) -> None:
                 "handle": None,
                 "error": "no more processes",
             }
+
+
+def test_an_unexpected_failure_keeps_its_traceback(
+    host: TerminalHost, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A bug is still reported to the page, and logged as an error.
+
+    Args:
+        host: The private terminal host.
+        caplog: Pytest log capture fixture.
+    """
+
+    def launch(*_: object, **__: object) -> None:
+        """Fail as a bug does.
+
+        Raises:
+            TypeError: Always.
+        """
+        raise TypeError
+
+    posted = Posted()
+    with _running(host, posted, launch=launch) as terminals:
+        terminals.launch("claude", host.root)
+        assert posted.wait("launch-done")["error"] == "TypeError"
+
+    (record,) = _logged(caplog)
+    assert record.levelno == logging.ERROR
+    assert record.exc_info
 
 
 def test_the_child_gets_a_clean_environment(
@@ -373,16 +544,19 @@ def test_a_launch_that_takes_too_long_is_rolled_back(host: TerminalHost) -> None
         host: The private terminal host.
     """
     host.tmux("new-session", "-d", "-s", "keeper", "cat")
-    host.fail_tmux("send-keys", "sleep 60")
+    sending = host.root / "sending"
+    host.fail_tmux("send-keys", f"touch {shlex.quote(str(sending))}; sleep 60")
+    launch = _once_ready(lambda _: sending.exists())
     posted = Posted()
-    with _running(host, posted, timing=Timing(create=3)) as terminals:
+    timing = Timing(create=0.1)
+    with _running(host, posted, launch=launch, timing=timing) as terminals:
         terminals.launch("claude", host.root)
         done = posted.wait("launch-done")
 
     assert done == {
         "ok": False,
         "handle": None,
-        "error": "Timed out after 3 seconds: Interrupted while creating the session",
+        "error": "Timed out after 0.1 seconds: Interrupted while creating the session",
     }
     assert host.tmux("list-sessions", "-F", "#{session_name}") == "keeper"
     assert host.handles() == []
@@ -396,18 +570,34 @@ def test_a_launch_that_waits_too_long_for_the_registry_ends(
     Args:
         host: The private terminal host.
     """
+
+    def waits(pid: int) -> bool:
+        """Check whether a child has opened the lock file.
+
+        Args:
+            pid: The child's process ID.
+
+        Returns:
+            Whether it has.
+        """
+        for descriptor in Path(f"/proc/{pid}/fd").iterdir():
+            with suppress(FileNotFoundError):
+                if descriptor.readlink().name == "sessions.json.lock":
+                    return True
+        return False
+
     posted = Posted()
-    timing = Timing(create=1.5)
-    with _running(host, posted, timing=timing) as terminals, _held_lock(host):
+    options = {"launch": _once_ready(waits), "timing": Timing(create=0.1)}
+    with _running(host, posted, **options) as terminals, _held_lock(host):
         terminals.launch("claude", host.root)
         error = posted.wait("launch-done")["error"]
 
-    assert error.startswith("Timed out after 1.5 seconds: Interrupted while")
+    assert error.startswith("Timed out after 0.1 seconds: Interrupted while")
     assert not host.registry.exists()
 
 
-def _stubborn(_: list[str], **kwargs: Any) -> subprocess.Popen[str]:  # noqa: ANN401
-    """Start a child that ignores an interrupt.
+def _start_stubborn(_: list[str], **kwargs: Any) -> subprocess.Popen[str]:  # noqa: ANN401
+    """Start a child that ignores an interrupt once it sleeps.
 
     Args:
         **kwargs: The options.
@@ -418,6 +608,11 @@ def _stubborn(_: list[str], **kwargs: Any) -> subprocess.Popen[str]:  # noqa: AN
     return subprocess.Popen(["/bin/sh", "-c", 'trap "" INT; exec sleep 60'], **kwargs)
 
 
+_stubborn = _once_ready(
+    lambda pid: Path(f"/proc/{pid}/comm").read_text() == "sleep\n", _start_stubborn
+)
+
+
 def test_a_child_that_ignores_the_interrupt_is_killed(host: TerminalHost) -> None:
     """The reason says that a session may be left.
 
@@ -425,12 +620,12 @@ def test_a_child_that_ignores_the_interrupt_is_killed(host: TerminalHost) -> Non
         host: The private terminal host.
     """
     posted = Posted()
-    timing = Timing(create=1, grace=0.2)
+    timing = Timing(create=0.1, grace=0.2)
     with _running(host, posted, launch=_stubborn, timing=timing) as terminals:
         terminals.launch("claude", host.root)
         error = posted.wait("launch-done")["error"]
 
-    assert error.startswith("Timed out after 1 seconds: ")
+    assert error.startswith("Timed out after 0.1 seconds: ")
     assert "may still run" in error
 
 
@@ -473,9 +668,6 @@ def test_close_kills_a_launch_that_outlives_the_timeout(host: TerminalHost) -> N
             The child.
         """
         child = _stubborn(argv, **kwargs)
-        # Until it sleeps, an interrupt would end it.
-        comm = Path(f"/proc/{child.pid}/comm")
-        wait_until(lambda: comm.read_text() == "sleep\n", "the trap")
         children.append(child)
         return child
 
@@ -528,11 +720,84 @@ def test_close_before_start_does_nothing(host: TerminalHost) -> None:
     ]
 
 
-def test_end_removes_only_a_launched_session(host: TerminalHost) -> None:
+def _refuse_kills(host: TerminalHost, *, once: bool) -> None:
+    """Make tmux refuse to end a session.
+
+    Args:
+        host: The private terminal host.
+        once: Whether only the first attempt fails.
+    """
+    flag = shlex.quote(str(host.root / "refused"))
+    real = shlex.quote(host.real_tmux)
+    host.fail_tmux(
+        "kill-session",
+        f'[ ! -e {flag} ] || exec {real} "$@"; touch {flag}' if once else ":",
+    )
+
+
+@pytest.mark.parametrize("poll", [60, 0.05], ids=["by the user", "by the worker"])
+def test_a_failed_end_is_retried(host: TerminalHost, poll: float) -> None:
+    """The terminal stays listed while its agent runs, until a retry succeeds.
+
+    Args:
+        host: The private terminal host.
+        poll: The worker's idle interval.
+    """
+    host.agent("exec cat")
+    handle = host.create(host.root)
+    _refuse_kills(host, once=True)
+    posted = Posted()
+    with _running(host, posted, timing=Timing(poll=poll)) as terminals:
+        posted.wait("terminals-found")
+        terminals.end(handle)
+        wait_until(lambda: "end-done" in dict(posted.events), "the outcome")
+        events = list(posted.events)
+        index = [name for name, _ in events].index("end-done")
+        assert not events[index][1]["ok"]
+        assert [found.handle for found in events[index - 1][1]] == [handle]
+
+        if poll == 60:
+            terminals.end(handle)
+        wait_until(lambda: ("terminals-found", []) in posted.events, "the end")
+
+    assert host.handles() == []
+    assert host.tmux("list-sessions") == ""
+
+
+def test_a_session_that_cannot_be_released_is_logged_once(
+    host: TerminalHost, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Each poll retries, but only the first failure is worth a line.
+
+    Args:
+        host: The private terminal host.
+        caplog: Pytest log capture fixture.
+    """
+    host.agent("exec cat")
+    handle = host.create(host.root)
+    _refuse_kills(host, once=False)
+    posted = Posted()
+    with _running(host, posted, timing=Timing(poll=0.05)) as terminals:
+        terminals.end(handle)
+        assert not posted.wait("end-done")["ok"]
+        for _ in range(4):
+            assert len(posted.wait("terminals-found")) == 1
+
+    requested, retried = _logged(caplog)
+    assert "refused" in requested.getMessage()
+    assert handle in retried.getMessage()
+    assert "refused" in retried.getMessage()
+    assert (retried.levelno, retried.exc_info) == (logging.WARNING, None)
+
+
+def test_end_removes_only_a_launched_session(
+    host: TerminalHost, caplog: pytest.LogCaptureFixture
+) -> None:
     """A session of diavlos-cli is refused, and stays.
 
     Args:
         host: The private terminal host.
+        caplog: Pytest log capture fixture.
     """
     host.agent("exec cat")
     launched, other = host.create(host.root), _create_elsewhere(host)
@@ -553,6 +818,9 @@ def test_end_removes_only_a_launched_session(host: TerminalHost) -> None:
 
     assert found == []
     assert done == {"ok": True, "handle": launched, "error": None}
+    assert [(r.levelno, r.exc_info) for r in _logged(caplog)] == [
+        (logging.WARNING, None)
+    ] * 2
     assert host.handles() == [other]
     assert host.tmux("list-sessions", "-F", "#{session_name}") == "other-1"
 
@@ -588,7 +856,7 @@ def test_a_saved_link_survives_a_restart(host: TerminalHost) -> None:
 def test_a_malformed_registry_is_logged_once(
     host: TerminalHost, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Nothing is listed until the file is valid again.
+    """Nothing is posted until the file is valid again, so no link is lost.
 
     Args:
         host: The private terminal host.
@@ -598,57 +866,73 @@ def test_a_malformed_registry_is_logged_once(
     host.create(host.root)
     valid = host.registry.read_text(encoding="utf-8")
     posted = Posted()
-
-    def count(*, listed: int) -> Callable[[], bool]:
-        """Check the latest event.
-
-        Args:
-            listed: How many terminals it should list.
-
-        Returns:
-            The check.
-        """
-        return lambda: bool(posted.events) and len(posted.events[-1][1]) == listed
-
-    with (
-        caplog.at_level(logging.WARNING, "vauxhall"),
-        _running(host, posted, timing=Timing(poll=0.05)),
-    ):
+    with _running(host, posted, timing=Timing(poll=0.05)) as terminals:
         for number in (1, 2):
-            wait_until(count(listed=1), "the terminal")
+            assert len(posted.wait("terminals-found")) == 1
             host.registry.write_text("not JSON", encoding="utf-8")
-            wait_until(count(listed=0), "the empty list")
+            wait_until(lambda n=number: len(_logged(caplog)) == n, "the warning")
+            posted.events.clear()
             time.sleep(0.3)
-            assert len(caplog.records) == number
+            assert posted.events == []
+            assert len(_logged(caplog)) == number
             host.registry.write_text(valid, encoding="utf-8")
+        posted.wait("terminals-found")
+        host.registry.write_text("not JSON", encoding="utf-8")
+        terminals.end("h1")
+        assert "is not a JSON file" in posted.wait("end-done")["error"]
+        host.registry.write_text(valid, encoding="utf-8")
 
 
-def test_a_failed_event_does_not_stop_the_worker(host: TerminalHost) -> None:
-    """An event that can't be posted loses only itself.
+def test_a_failed_list_does_not_withhold_the_outcome(host: TerminalHost) -> None:
+    """A dialog that waits for the outcome gets it, and the worker goes on.
 
     Args:
         host: The private terminal host.
     """
     posted = Posted()
-    failures = [RuntimeError("the window is gone")]
 
     def post(name: str, data: object) -> None:
-        """Fail once, then record.
+        """Record only outcomes.
 
         Args:
             name: The event name.
             data: The payload.
+
+        Raises:
+            RuntimeError: For a list of terminals.
         """
-        if failures:
-            raise failures.pop()
+        if name == "terminals-found":
+            msg = "the window is gone"
+            raise RuntimeError(msg)
         posted(name, data)
 
-    terminals = Terminals(
-        post, LinkTable(), registry=host.registry, timing=Timing(poll=0.05)
-    )
-    terminals.start()
-    posted.wait("terminals-found")
+    terminals = Terminals(post, LinkTable(), registry=host.registry)
+    for _ in range(2):
+        terminals.end("h1")
+        assert posted.wait("end-done")["handle"] == "h1"
     terminals.close(WAIT_SECONDS)
+
+
+def test_a_link_that_cannot_be_saved_does_not_stop_the_worker(
+    host: TerminalHost, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The failure is logged, and later requests are answered.
+
+    Args:
+        host: The private terminal host.
+        caplog: Pytest log capture fixture.
+    """
+    host.registry.parent.write_text("not a directory", encoding="utf-8")
+    posted = Posted()
+    try:
+        with _running(host, posted) as terminals:
+            terminals.save_link(Terminal("h1", "claude", "Claude Code", "/", CARD))
+            terminals.end("h1")
+            assert not posted.wait("end-done")["ok"]
+    finally:
+        host.registry.parent.unlink()
+
+    assert all(record.exc_info is None for record in _logged(caplog))
 
 
 def test_the_registry_defaults_to_that_of_diavlos_cli() -> None:

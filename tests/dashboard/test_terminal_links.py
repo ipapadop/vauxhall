@@ -180,6 +180,29 @@ def test_a_replaced_session_hands_over_its_terminal(
     assert linked == _terminal(card=("Claude Code", "s2"))
 
 
+def test_a_late_event_does_not_take_the_terminal_back() -> None:
+    """Hooks run at the same time, so an event can follow its session's last one."""
+    table = _table()
+    table.observe(_event())
+    table.observe(_event(state="Idle", end_reason="clear"))
+
+    assert table.observe(_event())[1] is None
+    table.replace([_terminal(card=("Claude Code", "s1"))])
+    assert table.observe(_event())[1] is None
+
+    assert table.observe(_event("s2"))[1] == _terminal(card=("Claude Code", "s2"))
+
+
+def test_a_resumed_session_takes_the_terminal_again() -> None:
+    """Only the card that was released last is refused."""
+    table = _table()
+    for session in ("s1", "s2"):
+        table.observe(_event(session))
+        table.observe(_event(session, state="Idle", end_reason="resume"))
+
+    assert table.observe(_event("s1"))[1] == _terminal(card=("Claude Code", "s1"))
+
+
 @pytest.mark.parametrize(
     "changes", [{"state": "Idle", "end_reason": "exit"}, {"end_reason": "clear"}]
 )

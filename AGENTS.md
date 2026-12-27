@@ -549,7 +549,9 @@ the new stale threshold and card limit back to the UI.
   after that card's session ends with `clear` or `resume`, since an agent
   started by the launched one inherits the handle. A `/clear` that the
   dashboard doesn't see leaves the terminal on the older card, as does a new
-  Codex conversation, because Codex reports no such reason. A session resumed
+  Codex conversation, because Codex reports no such reason. One that arrives
+  before the first registry reading is remembered, so `replace` doesn't restore
+  the old link. A session resumed
   in a second launched terminal stays linked to the first while that one runs.
   Links are telemetry-based, so a publisher on the broker can move a terminal
   to a card of its choice with a forged `clear` and a new session ID. It can't

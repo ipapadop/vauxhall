@@ -44,7 +44,8 @@ class LinkTable:
         """Take a new list of running terminals.
 
         A terminal already in the table keeps its card, because its link may
-        have changed after the list was read from the registry.
+        have changed after the list was read from the registry. A new one
+        doesn't get a saved card whose session has been replaced since then.
 
         Args:
             terminals: The terminals, with their saved cards.
@@ -53,6 +54,8 @@ class LinkTable:
         for terminal in terminals:
             known = self._terminals.get(terminal.handle)
             card = terminal.card if known is None else known.card
+            if card is not None and card == self._released.get(terminal.handle):
+                card = None
             current[terminal.handle] = dataclasses.replace(terminal, card=card)
         self._released = {
             handle: card for handle, card in self._released.items() if handle in current
@@ -92,6 +95,9 @@ class LinkTable:
             if linked is not None:
                 linked.card = None
                 self._released[linked.handle] = card
+            elif isinstance(handle, str) and handle not in self._terminals:
+                # The registry hasn't been read yet, and may still name the card.
+                self._released.setdefault(handle, card)
             return telemetry, linked
         local = {"env": "local", **telemetry}
         if linked is not None:

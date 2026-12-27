@@ -43,6 +43,10 @@ from diavlos.command import Command
 
 PROGRAMS: dict[str, str] = {"claude": "claude", "codex": "codex", "gemini": "gemini"}
 
+# A creation can outlive the dashboard, and holds the registry lock. This is more
+# than the dashboard's own limits together (``terminals.Timing``).
+CREATE_LIMIT_SECONDS = 120
+
 _COMMAND = [sys.executable, "-P", "-m", "vauxhall.dashboard.terminal_child"]
 
 # Set by Pyloid or vauxhall.dashboard.graphics for the dashboard's own window,
@@ -346,5 +350,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 2
 
 
+def run() -> int:
+    """Run the command of this process, which ends if a creation hangs.
+
+    Returns:
+        The exit status.
+    """
+    if sys.argv[1:2] == ["create"]:
+        signal.alarm(CREATE_LIMIT_SECONDS)
+    return main()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())

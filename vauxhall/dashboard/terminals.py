@@ -204,8 +204,10 @@ class Terminals:
         """Stop the worker. Sessions keep running.
 
         A creation in progress is interrupted, so that it ends its unfinished
-        session, and killed if it outlives the timeout. Requests that already
-        wait for the worker still run if there is time, except launches.
+        session. It isn't killed if it outlives the timeout, because a kill can
+        leave that session behind; it finishes after the dashboard has exited.
+        Requests that already wait for the worker still run if there is time,
+        except launches.
 
         Args:
             timeout: Seconds to wait.
@@ -219,9 +221,6 @@ class Terminals:
         self._thread.join(timeout)
         if self._thread.is_alive():
             logger.warning("Terminal requests were still running at shutdown")
-            with self._lock:
-                if self._child is not None:
-                    self._child.kill()
 
     def _request(
         self, event: str, handle: str | None, action: Callable[[], str]

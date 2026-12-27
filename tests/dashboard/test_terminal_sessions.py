@@ -28,7 +28,12 @@ from diavlos import (
 )
 from diavlos.cli import RegistryFile, default_registry
 
-from tests.dashboard.terminal_host import WAIT_SECONDS, TerminalHost, wait_until
+from tests.dashboard.terminal_host import (
+    WAIT_SECONDS,
+    TerminalHost,
+    wait_until,
+    write_script,
+)
 from vauxhall.dashboard import terminals as backend
 from vauxhall.dashboard.terminal_links import Terminal
 from vauxhall.dashboard.terminals import Terminals, Timing
@@ -641,38 +646,40 @@ def test_close_interrupts_a_running_launch(host: TerminalHost) -> None:
         assert host.handles() == []
 
 
-def test_close_kills_a_launch_that_outlives_the_timeout(host: TerminalHost) -> None:
-    """Shutdown doesn't wait longer than it was told.
+def test_quitting_during_a_slow_launch_leaves_no_session(host: TerminalHost) -> None:
+    """Shutdown doesn't wait for the launch, which cleans up on its own.
 
     Args:
         host: The private terminal host.
     """
-    children: list[subprocess.Popen[str]] = []
+    created = host.root / "created"
+    real = shlex.quote(host.real_tmux)
+    write_script(
+        host.programs / "tmux",
+        f'case "$*" in *new-session*) {real} "$@"; touch {shlex.quote(str(created))}; '
+        f'sleep 2; exit 0;; esac\nexec {real} "$@"',
+    )
+    code = """
+import sys, time
+from pathlib import Path
+from vauxhall.dashboard.terminals import Terminals
 
-    def launch(argv: list[str], **kwargs: Any) -> subprocess.Popen[str]:  # noqa: ANN401
-        """Start and remember a stubborn child.
+registry, directory, created = map(Path, sys.argv[1:])
+terminals = Terminals(lambda *event: None, registry=registry)
+terminals.start()
+terminals.launch("claude", directory)
+while not created.exists():
+    time.sleep(0.02)
+started = time.monotonic()
+terminals.close(0.2)
+assert time.monotonic() - started < 1
+"""
+    argv = [sys.executable, "-c", code, host.registry, host.root, created]
+    subprocess.run(argv, check=True, timeout=WAIT_SECONDS)
+    assert host.tmux("list-sessions")
 
-        Args:
-            argv: The command.
-            **kwargs: The options.
-
-        Returns:
-            The child.
-        """
-        child = _stubborn(argv, **kwargs)
-        children.append(child)
-        return child
-
-    posted = Posted()
-    with _running(host, posted, launch=launch) as terminals:
-        terminals.launch("claude", host.root)
-        wait_until(lambda: bool(children), "the child")
-        started = time.monotonic()
-        terminals.close(0.3)
-        assert time.monotonic() - started < 2
-        assert not posted.wait("launch-done")["ok"]
-
-    assert children[0].returncode == -9
+    wait_until(lambda: not host.tmux("list-sessions"), "the end of the session")
+    wait_until(lambda: host.handles() == [], "the release of its record")
 
 
 def test_close_returns_while_the_registry_is_locked(host: TerminalHost) -> None:

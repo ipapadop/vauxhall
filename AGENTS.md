@@ -540,7 +540,10 @@ the new stale threshold and card limit back to the UI.
   `create` types `env VAUXHALL_TUNNEL_SESSION=<handle> sh -c 'exec <program>' &&
   exit` into the user's shell, so a failed start stays readable. A creation
   that takes over 60 seconds gets one SIGINT, which rolls it back, and SIGKILL
-  only 20 seconds later, because a kill can leave a session behind.
+  only 20 seconds later, because a kill can leave a session behind. Shutdown
+  sends the SIGINT too, but no SIGKILL: the child finishes its cleanup after the
+  dashboard has exited, and ends itself with SIGALRM after
+  `CREATE_LIMIT_SECONDS`, so that a hung one doesn't keep the registry lock.
 - **Terminal links**: `LinkTable`, used only on the UI thread, links a terminal
   to the first card that reports its handle and its agent. The link moves only
   after that card's session ends with `clear` or `resume`, since an agent

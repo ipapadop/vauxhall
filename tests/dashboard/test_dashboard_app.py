@@ -799,7 +799,7 @@ def test_a_new_link_follows_its_update_and_is_saved() -> None:
         "terminals-changed",
         "agent-update",
     ]
-    assert update == repeated == _launched_event(details={})
+    assert update == repeated == _launched_event(details={}, env="local")
     assert [terminal["card"] for terminal in terminals] == [CARD]
     assert dashboard.terminals.calls == [("save_link", "h1", CARD)]
 
@@ -827,7 +827,7 @@ def test_links_are_observed_before_the_page_is_ready() -> None:
 
     dashboard.on_telemetry(_launched_event())
 
-    assert list(dashboard.pending_updates) == [_launched_event(details={})]
+    assert list(dashboard.pending_updates) == [_launched_event(details={}, env="local")]
     assert dashboard.terminals.calls == [("save_link", "h1", CARD)]
     dashboard.window.invoke.assert_not_called()
 

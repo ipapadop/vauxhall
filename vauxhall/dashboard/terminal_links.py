@@ -78,12 +78,16 @@ class LinkTable:
         time and an event can arrive after its session's last one. A card never
         has two terminals.
 
+        A linked card's agent runs on this machine, which its workspace alone
+        doesn't tell the page, so an event that reports no environment gets the
+        local one.
+
         Args:
             telemetry: The validated telemetry, which isn't changed.
 
         Returns:
-            The telemetry without the handle, and the terminal whose link
-            changed, or ``None``.
+            The telemetry without the handle, with the environment of a linked
+            card, and the terminal whose link changed, or ``None``.
         """
         details = dict(telemetry.get("details") or {})
         handle = details.pop("tunnel_session", None)
@@ -96,17 +100,19 @@ class LinkTable:
                 linked.card = None
                 self._released[linked.handle] = card
             return telemetry, linked
+        local = {"env": "local", **telemetry}
+        if linked is not None:
+            return local, None
         terminal = self._terminals.get(handle) if isinstance(handle, str) else None
         if (
-            linked is not None
-            or terminal is None
+            terminal is None
             or terminal.card is not None
             or terminal.name != telemetry["agent"]
             or self._released.get(terminal.handle) == card
         ):
             return telemetry, None
         terminal.card = card
-        return telemetry, terminal
+        return local, terminal
 
     def snapshot(self) -> list[dict[str, Any]]:
         """Return the terminals as JSON-compatible values.

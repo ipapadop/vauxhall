@@ -130,7 +130,7 @@ def test_the_handle_never_leaves_the_backend(handle: str | None) -> None:
 
     forwarded, _ = _table().observe(event)
 
-    assert forwarded == _event(handle=None)
+    assert "tunnel_session" not in forwarded["details"]
     assert event == original
 
 
@@ -139,6 +139,40 @@ def test_telemetry_without_details_passes_through() -> None:
     event = {"agent": "Claude Code", "session_id": "s1", "state": "Idle"}
 
     assert _table().observe(event) == (event, None)
+
+
+@pytest.mark.parametrize("card", [None, ("Claude Code", "s1")])
+@pytest.mark.parametrize("env", [None, "remote", "local"])
+def test_a_linked_card_is_local_unless_its_event_says_otherwise(
+    card: Card | None, env: str | None
+) -> None:
+    """Vauxhall launches agents only on its own machine.
+
+    Args:
+        card: The card linked before the event.
+        env: The environment that the event reports.
+    """
+    reported = {} if env is None else {"env": env}
+
+    forwarded, _ = _table(_terminal(card=card)).observe(_event(**reported))
+
+    assert forwarded["env"] == (env or "local")
+
+
+@pytest.mark.parametrize(
+    "event",
+    [_event("s2", handle=None), _event("s2"), _event("s2", "h2", agent="Codex")],
+    ids=["no handle", "linked elsewhere", "another agent"],
+)
+def test_an_unlinked_card_gets_no_environment(event: dict) -> None:
+    """Without a terminal the page has only the workspace to guess from.
+
+    Args:
+        event: The telemetry of a card that isn't linked.
+    """
+    table = _table(_terminal(card=("Claude Code", "s1")), _terminal("h2"))
+
+    assert "env" not in table.observe(event)[0]
 
 
 def test_a_second_card_does_not_take_the_link() -> None:

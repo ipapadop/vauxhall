@@ -175,9 +175,8 @@ test('a second click while the picker is open opens no second picker', async (t)
     assert.ok(isOpen('launch-dialog'));
 });
 
-test('Start sends the selected agent once and locks the dialog until launch-done', async (t) => {
-    const { called, choose, click, escape, forceClose, isOpen, radios, $ } = await openLaunch(t);
-    assert.equal(escape('launch-dialog'), false);
+test('Start sends the selected agent once and locks the choice until launch-done', async (t) => {
+    const { called, choose, click, focused, radios, $ } = await openLaunch(t);
     choose('gemini');
 
     await click('launch-run');
@@ -185,13 +184,49 @@ test('Start sends the selected agent once and locks the dialog until launch-done
 
     assert.deepEqual(called('launch_agent').map(([payload]) => JSON.parse(payload)), [{ path: '/work/a', agent: 'gemini' }]);
     assert.equal($('launch-outcome').textContent, 'Starting Gemini…');
-    for (const control of [$('launch-run'), $('launch-cancel'), ...radios()]) assert.equal(control.disabled, true);
-    assert.equal(escape('launch-dialog'), true);
-    forceClose('launch-dialog');
-    assert.ok(isOpen('launch-dialog'));
+    for (const control of [$('launch-run'), ...radios()]) assert.equal(control.disabled, true);
+    // The focused button is now disabled.
+    assert.deepEqual(focused, ['launch-cancel']);
+});
+
+test('the dialog can be closed while an agent starts, and shows the launch when opened again', async (t) => {
+    const { called, click, escape, focused, isOpen, $ } = await openLaunch(t);
+    assert.equal($('launch-cancel').textContent, 'Cancel');
+    await click('launch-run');
+
+    assert.equal($('launch-cancel').disabled, false);
+    assert.equal($('launch-cancel').textContent, 'Close');
+    assert.equal(escape('launch-dialog'), false);
+    await click('launch-cancel');
+    assert.equal(isOpen('launch-dialog'), false);
+    assert.equal(focused.at(-1), 'new-agent-btn');
+
     await click('new-agent-btn');
+    assert.ok(isOpen('launch-dialog'));
+    assert.equal($('launch-outcome').textContent, 'Starting Codex…');
     assert.equal(called('select_install_directory').length, 1);
 });
+
+for (const [outcome, done, notice] of [
+    ['success', { ok: true, handle: 'h9', error: null }, 'Codex has started in /work/a'],
+    ['failure', { ok: false, handle: null, error: 'tmux failed' }, 'Could not start Codex in /work/a: tmux failed'],
+]) {
+    test(`after the dialog is closed, a ${outcome} is reported in the status line`, async (t) => {
+        const { launch, opened, notices, click, isOpen, $ } = await openLaunch(t);
+        await click('launch-run');
+        await click('launch-cancel');
+
+        launch.onDone(done);
+
+        assert.deepEqual(notices, [notice]);
+        assert.deepEqual(opened, []);
+        assert.equal(isOpen('launch-dialog'), false);
+        await click('new-agent-btn');
+        assert.equal($('launch-error').textContent, '');
+        assert.equal($('launch-run').disabled, false);
+        assert.equal($('launch-cancel').textContent, 'Cancel');
+    });
+}
 
 test('a launched agent closes the dialog and opens its terminal', async (t) => {
     const { launch, opened, click, isOpen, $ } = await openLaunch(t);
@@ -233,20 +268,6 @@ test('a failed launch shows its error, keeps the dialog open, and can be tried a
     await click('launch-run');
     assert.equal($('launch-error').textContent, '');
     assert.equal(called('launch_agent').length, 2);
-});
-
-test('a failure is shown even when an Escape has just closed the dialog', async (t) => {
-    const { launch, click, isOpen, focused, $ } = await openLaunch(t);
-    await click('launch-run');
-    const before = focused.length;
-
-    // The browser queues the close event, so launch-done can come first.
-    $('launch-dialog').removeAttribute('open');
-    launch.onDone({ ok: false, handle: null, error: 'tmux failed' });
-    $('launch-dialog').dispatchEvent(new Event('close'));
-
-    assert.ok(isOpen('launch-dialog'));
-    assert.deepEqual(focused.slice(before), ['launch-run']);
 });
 
 test('a refused launch shows the reason', async (t) => {

@@ -8,7 +8,7 @@
  * @description The New agent and End agent dialogs.
  */
 
-import { closeDialog, holdWhileRunning, isAnyDialogOpen, isOpen, openDialog } from './dialog.js';
+import { closeDialog, isAnyDialogOpen, isOpen, openDialog } from './dialog.js';
 import { element } from './dom.js';
 import { request } from './ipc.js';
 import { describeTerminal } from './terminals.js';
@@ -36,13 +36,14 @@ function agentLabel({ name, installed, error }) {
 }
 
 /**
- * Wires the New agent button and dialog.
+ * Wires the New agent button and dialog. A launch can wait long for the
+ * registry, so the dialog can be closed while it runs.
  * @param {object} ipc - The DashboardIPC bridge.
  * @param {object} callbacks - What the dialog leads to.
  * @param {(handle: string, opener: HTMLElement) => void} callbacks.openTerminal -
  *   Opens the new terminal; `opener` is the control to focus again.
- * @param {(text: string) => void} callbacks.notify - Reports a picker error
- *   outside the dialog.
+ * @param {(text: string) => void} callbacks.notify - Reports a picker error,
+ *   or the outcome of a launch, outside the dialog.
  * @returns {{onDone: Function, setUnavailable: Function} | null} The handler
  *     for the `launch-done` event and the setter of the reason why terminals
  *     are unavailable, or `null` without the bridge or markup.
@@ -64,7 +65,7 @@ export function initLaunch(ipc, { openTerminal, notify }) {
     const refreshControls = () => {
         for (const radio of radios()) radio.disabled = Boolean(running);
         run.disabled = Boolean(running || unavailable || !selected());
-        cancel.disabled = Boolean(running);
+        cancel.textContent = running ? 'Close' : 'Cancel';
     };
 
     const renderAgents = () => {
@@ -85,15 +86,26 @@ export function initLaunch(ipc, { openTerminal, notify }) {
         }
     };
 
-    const finish = (failure) => {
+    /**
+     * Ends the wait for a launch. Its outcome goes to the status line once the
+     * user has closed the dialog.
+     * @param {string | null} failure - Why the agent didn't start, or `null`.
+     * @param {string | null} [handle] - The new terminal's handle.
+     */
+    const finish = (failure, handle = null) => {
+        const { name, path } = running;
         running = null;
         outcome.textContent = '';
         refreshControls();
-        if (failure === null) {
-            closeDialog(dialog);
+        if (!isOpen(dialog)) {
+            notify(failure === null ? `${name} has started in ${path}` : `Could not start ${name} in ${path}: ${failure}`);
             return;
         }
-        openDialog(dialog);
+        if (failure === null) {
+            closeDialog(dialog);
+            openTerminal(handle, button);
+            return;
+        }
         error.textContent = failure;
         run.focus();
     };
@@ -135,26 +147,30 @@ export function initLaunch(ipc, { openTerminal, notify }) {
     });
     cancel.addEventListener('click', () => closeDialog(dialog));
     list.addEventListener('change', refreshControls);
-    holdWhileRunning(dialog, () => Boolean(running), () => button.focus());
+    dialog.addEventListener('close', () => {
+        // The event is queued, so the dialog may be open again.
+        if (!isOpen(dialog)) button.focus();
+    });
 
     run.addEventListener('click', async () => {
         const agent = agents.find((candidate) => candidate.agent === selected()?.value);
         if (running || unavailable || !agent) return;
         const launch = { path: pathText.textContent, agent: agent.agent };
-        running = launch;
+        running = { ...launch, name: agent.name };
+        const started = running;
         error.textContent = '';
         outcome.textContent = `Starting ${agent.name}…`;
         refreshControls();
+        // The focused button is now disabled.
+        cancel.focus();
         const result = await request(() => ipc.launch_agent(JSON.stringify(launch)), 'The agent could not start');
         // On success, launch-done ends the launch; it may arrive before this reply.
-        if (!result.ok && running === launch) finish(result.error);
+        if (!result.ok && running === started) finish(result.error);
     });
 
     return {
         onDone: ({ ok, handle, error: failure }) => {
-            if (!running) return;
-            finish(ok ? null : failure);
-            if (ok) openTerminal(handle, button);
+            if (running) finish(ok ? null : failure, handle);
         },
         setUnavailable: (reason) => { unavailable = reason; },
     };

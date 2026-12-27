@@ -10,8 +10,10 @@ process, started with ``child_environment``:
 - ``attach REGISTRY HANDLE`` needs a terminal as standard input, and to lead a
   session that has no controlling terminal yet.
 
-Both exit with status 1 and a one-line reason on stderr when they fail. This
-module needs diavlos, so import it only where terminals are available.
+``create`` exits with status 1 and a one-line reason on stderr when it fails.
+``attach`` exits with the status of ``diavlos-cli attach``, which reports its own
+errors, or with status 1 and a reason if it can't take the terminal. This module
+needs diavlos, so import it only where terminals are available.
 """
 
 import asyncio

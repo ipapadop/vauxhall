@@ -414,7 +414,8 @@ Report vulnerabilities through the repository's
   be swapped. See [docs/integrations.md](docs/integrations.md).
 - **LOCAL/REMOTE badge**: built-in hooks don't send `env`, so the badge is
   inferred from the workspace path, and remote workspaces under `/home` show
-  LOCAL. Agents launched from the dashboard always show LOCAL.
+  LOCAL. A card linked to an agent launched from the dashboard shows LOCAL
+  unless its events report another `env`.
 - **Card content isn't stored**: a card's activity log and history are lost
   when the dashboard exits; only its identity and last known state persist
   across restarts, never prompt, message, command, error, token, or history

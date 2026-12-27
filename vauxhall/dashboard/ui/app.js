@@ -325,7 +325,7 @@ async function init() {
         });
 
         initSettings(window.ipc?.DashboardIPC);
-        const install = initInstall(window.ipc?.DashboardIPC);
+        const install = initInstall(window.ipc?.DashboardIPC, { notify: statusLine.notify });
         const launch = initLaunch(window.ipc?.DashboardIPC, {
             openTerminal: (handle, opener) => {
                 // The list lacks the terminal when the registry can't be read.

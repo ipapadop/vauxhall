@@ -36,10 +36,13 @@ export function agentStatus(agent) {
 /**
  * Wires the Install Hooks button and dialog.
  * @param {object} ipc - The DashboardIPC bridge.
+ * @param {object} callbacks - What the dialog reports to.
+ * @param {(text: string) => void} callbacks.notify - Reports a picker error
+ *     while the dialog is closed.
  * @returns {{onOutput: Function, onDone: Function} | null} Handlers for the
  *     `install-output` and `install-done` events, or null without the bridge or markup.
  */
-export function initInstall(ipc) {
+export function initInstall(ipc, { notify }) {
     const $ = (id) => document.getElementById(id);
     const button = $('install-hooks-btn');
     const dialog = $('install-dialog');
@@ -86,13 +89,13 @@ export function initInstall(ipc) {
 
     /**
      * Asks for a directory and shows its agents, starting a fresh log.
-     * @param {HTMLElement} errorTarget - Where a picker error is shown.
+     * @param {(text: string) => void} report - Shows a picker error.
      * @returns {Promise<boolean>} Whether a directory was chosen.
      */
-    const choose = async (errorTarget) => {
+    const choose = async (report) => {
         const result = await request(() => ipc.select_install_directory(), 'Could not choose a directory');
         if (!result.ok) {
-            if (result.error && errorTarget) errorTarget.textContent = result.error;
+            if (result.error) report(result.error);
             return false;
         }
         path = result.path;
@@ -107,9 +110,9 @@ export function initInstall(ipc) {
     button.addEventListener('click', async () => {
         // A running install keeps its directory; choosing another would
         // relabel its log and results.
-        if (running || await choose($('js-status'))) openDialog(dialog);
+        if (running || await choose(notify)) openDialog(dialog);
     });
-    another.addEventListener('click', () => choose(error));
+    another.addEventListener('click', () => choose((text) => { error.textContent = text; }));
     close.addEventListener('click', () => closeDialog(dialog));
     list.addEventListener('change', refreshControls);
     holdWhileRunning(dialog, () => running, () => button.focus());

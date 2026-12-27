@@ -373,7 +373,7 @@ test('each install agent checkbox is named by a label for it', async (t) => {
         { agent: 'claude', name: 'Claude Code', detected: true, installed: false, error: null },
         { agent: 'gemini', name: 'Gemini', detected: false, installed: false, error: null },
     ];
-    initInstall({ select_install_directory: async () => JSON.stringify({ ok: true, path: '/w', agents }) });
+    initInstall({ select_install_directory: async () => JSON.stringify({ ok: true, path: '/w', agents }) }, {});
 
     document.getElementById('install-hooks-btn').dispatchEvent(new document.defaultView.Event('click'));
     await new Promise(resolve => setTimeout(resolve, 0));

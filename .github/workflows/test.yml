@@ -100,6 +100,30 @@ jobs:
       - name: Check Python coverage
         run: uv run --locked pytest --cov
 
+  lowest-dependencies:
+    # The lower bounds in pyproject.toml are a promise that the lock file, which
+    # holds newer versions, doesn't test.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.11'
+      - name: Install OS dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 tmux
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Install the lowest version of each direct dependency
+        run: uv pip install --upgrade --resolution lowest-direct '.[dashboard]'
+      - name: Test with pytest
+        run: uv run --no-sync pytest
+
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 15

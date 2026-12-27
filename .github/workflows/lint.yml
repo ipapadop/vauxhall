@@ -32,6 +32,10 @@ jobs:
         run: |
           uv run --locked --only-group lint ruff check .
           uv run --locked --only-group lint ruff format --check .
+      - name: Check spelling
+        run: uv run --locked --only-group lint codespell
+      - name: Audit the workflows
+        run: uv run --locked --only-group lint zizmor --offline .
       # Pyright resolves the project's imports, so unlike Ruff it runs in the
       # full locked environment.
       - name: Type-check with Pyright

@@ -137,8 +137,9 @@ the new stale threshold and card limit back to the UI.
 
 ## Project Structure
 
-- `vauxhall/core/`: Configuration, logging, telemetry validation, and atomic
-  file writes (`files.py`) shared by the dashboard and hooks.
+- `vauxhall/core/`: Configuration, logging, telemetry validation, typed checks
+  of decoded JSON (`json_types.py`), and atomic file writes (`files.py`) shared
+  by the dashboard and hooks.
 - `vauxhall/dashboard/`: The Pyloid dashboard. `main.py` starts the process
   (instance lock, Chromium flags, UI server); `app.py` holds `DashboardApp`,
   the window and its events. The UI's `app.js` wires the page to modules in
@@ -739,16 +740,24 @@ malformed file, raises `ConfigurationError` without writing. See
 It creates `.venv` with the exact versions in `uv.lock`, the same environment
 CI uses. After changing dependencies in `pyproject.toml`, run `uv lock` and
 commit `uv.lock`. For the frontend, install Node.js 20.19 or newer and run
-`npm ci` once.
+`npm ci` once. Add a dependency only when it is necessary, and give it the
+lowest version that works: CI tests the lower bounds.
+
+**Submitting**: [CONTRIBUTING.md](CONTRIBUTING.md) has the rules for
+[commits](CONTRIBUTING.md#branches-and-commits),
+[pull requests](CONTRIBUTING.md#pull-requests), and the
+[changelog](CONTRIBUTING.md#changelog). They apply to AI agents too.
 
 All contributors, including AI agents, must:
 
 1. **Code style**: Before committing Python changes, run `ruff format .`,
    `ruff check .`, and `pyright` with the Ruff and Pyright versions pinned in
    `pyproject.toml`'s `lint` group, and fix every error (`ruff check --fix .`
-   fixes many). Pyright checks `vauxhall/` and `scripts/`, not `tests/`, and
-   CI fails on any error. Fix a type error rather than suppress it; where a
-   suppression is unavoidable, use `# pyright: ignore[rule]` naming the rule.
+   fixes many). Also run `codespell`, and `zizmor --offline .` after a change to
+   `.github/`. Pyright checks `vauxhall/` and `scripts/` in strict mode, not
+   `tests/`, and CI fails on any error. Fix a type error rather than suppress
+   it; where a suppression is unavoidable, use `# pyright: ignore[rule]` naming
+   the rule.
    Every Python file must start with the project's SPDX copyright and license
    headers.
    - Keep comments, docstrings, and documentation succinct. Use precise
@@ -758,6 +767,23 @@ All contributors, including AI agents, must:
    - Use Google-style Python docstrings with a concise summary, an `Args:`
      section for parameters (except `self`/`cls`), and a `Returns:` section
      when applicable.
+   - Use no syntax newer than Python 3.11, such as PEP 695 type parameters.
+   - Narrow decoded JSON with `is_json_object` and `is_json_array`
+     (`vauxhall/core/json_types.py`), not `isinstance`, which leaves the
+     contents untyped. Narrow other external data with `isinstance` and a
+     `cast`.
+   - Import names for annotations normally, not under `typing.TYPE_CHECKING`.
+     In `vauxhall/`, the only exception is `terminals.py`, which must import
+     where diavlos isn't installed. `tests/test_static_conventions.py` enforces
+     this.
+   - Use `pathlib.Path` for local paths when practical.
+   - In a new class, order the methods: special methods, public methods, then
+     private helpers.
+   - Log through a module-level `logger`, with lazy formatting, such as
+     `logger.info("message %s", value)`. Log a change of state at `INFO`, a
+     problem that no exception reports at `WARNING`, and the steps in between at
+     `DEBUG`. Don't log an error that you raise. Never log telemetry details,
+     terminal bytes, tokens, or passwords.
 2. **Testing**: All tests must pass before committing.
    - Run `.venv/bin/pytest`. The packaging tests build real wheels, check
      metadata and bundled UI assets, install the wheel into clean environments,
@@ -777,6 +803,9 @@ All contributors, including AI agents, must:
      around every test in the suite. Set up and clean up inside each test,
      with `t.after`; `tests/dashboard/ui/hook_scope.test.js` enforces this.
    - Add unit tests for every new feature and bug fix.
+   - A test fails after 120 seconds. Give one that needs longer, such as a large
+     download, its own `pytest.mark.timeout`. A coroutine that is never awaited
+     fails the run, so make the fake of a coroutine a coroutine too.
    - Avoid monkeypatching where possible. Prefer dependency injection and
      explicit fakes. Use monkeypatching when these alternatives are impractical.
 3. **Coverage**: Both suites have a floor that CI enforces, so a change that
@@ -788,14 +817,13 @@ All contributors, including AI agents, must:
      coverage thresholds; plain `npm test` runs on 20.19.
    - Raise a floor when coverage rises. Never lower one to make a change pass;
      write the missing test instead.
-4. **Documentation**: After every change, update the documents it affects so
-   they match the code: `README.md` (features, first run),
+4. **Documentation**: Give each fact one home, and link to it from elsewhere.
+   After every change, update the documents it affects so they match the code:
+   `README.md` (features, first run),
    `docs/integrations.md` (schema, states, hooks), `docs/configuration.md`,
    `docs/privacy.md` (anything that changes what is published or stored), and
-   `AGENTS.md` (architecture, dashboard behavior, and internals). Add a line
-   for every user-visible change under `## [Unreleased]` in `CHANGELOG.md`; see
-   [docs/releasing.md](docs/releasing.md) for the versioning policy and
-   [Releasing](#releasing) below for the release process.
+   `AGENTS.md` (architecture, dashboard behavior, and internals). Record every
+   user-visible change in the [changelog](CONTRIBUTING.md#changelog).
 5. **Accessibility**: Dashboard changes must keep the contract under
    [Dashboard Behavior](#dashboard-behavior). Reviews reject a change that
    breaks any of these, so check them before opening one:
@@ -826,21 +854,13 @@ All contributors, including AI agents, must:
 See [docs/releasing.md](docs/releasing.md) for the versioning policy this
 process implements.
 
-### Changelog
-
-[CHANGELOG.md](CHANGELOG.md) follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Every pull request
-with a user-visible change adds a line under `## [Unreleased]`, in the
-**Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, or
-**Security** group. Links in an entry must be absolute URLs, such as
-`https://github.com/ipapadop/vauxhall/blob/main/docs/privacy.md`, because the
-entry becomes the GitHub release notes, where relative links don't resolve.
-
 ### Making a release
 
 1. On a branch, set `version` in `pyproject.toml`, run `uv lock`, and rename
    `## [Unreleased]` in the changelog to `## [<version>] - <YYYY-MM-DD>`. Add
-   a new, empty `## [Unreleased]` above it. In the entry, record the Claude
+   a new, empty `## [Unreleased]` above it. At the end of the file, link
+   `[<version>]` to its release page and `[Unreleased]` to the comparison of
+   `v<version>` with `HEAD`. In the entry, record the Claude
    Code, Codex, and Gemini CLI versions you checked the hooks with, following
    the [first run](README.md#first-run) with each. Merge the pull request.
 2. Tag the merge commit on `main` and push the tag:
@@ -852,8 +872,9 @@ entry becomes the GitHub release notes, where relative links don't resolve.
    ```
 
 3. The [release workflow](.github/workflows/release.yml) then:
-   1. runs the lint workflow and the whole CI workflow: Ruff, Pyright, the
-      Python suite on every supported Python and operating system, the coverage
+   1. runs the lint workflow and the whole CI workflow: Ruff, Pyright,
+      codespell, zizmor, the Python suite on every supported Python and
+      operating system and with the lowest supported dependencies, the coverage
       floors, the frontend suite, both test suites from the unpacked sdist,
       and the packaged dashboard on Linux, macOS, and Windows;
    2. checks that the tagged commit is on `main`, that the tag is `v` followed

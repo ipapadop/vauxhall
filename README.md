@@ -437,12 +437,14 @@ Report vulnerabilities through the repository's
 | [docs/comparison.md](docs/comparison.md) | How Vauxhall compares with similar agent dashboards |
 | [docs/releasing.md](docs/releasing.md) | Versioning and compatibility policy |
 | [CHANGELOG.md](CHANGELOG.md) | Changes in each release |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Setup, checks, and the rules for commits, pull requests, and the changelog |
 | [AGENTS.md](AGENTS.md) | Architecture, project structure, the dashboard's behavior contract and internals, and the rules for developing and releasing Vauxhall |
 
 ## Contributing
 
-See [AGENTS.md](AGENTS.md) for the architecture, project structure, and the
-rules for developing, testing, and releasing Vauxhall.
+See [CONTRIBUTING.md](CONTRIBUTING.md) to set up the project, check a change,
+and submit it. [AGENTS.md](AGENTS.md) has the architecture, project structure,
+and the rules for developing, testing, and releasing Vauxhall.
 
 ## License
 

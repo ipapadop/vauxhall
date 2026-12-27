@@ -265,13 +265,18 @@ def test_serve_ui_exits_when_another_program_holds_the_port(
 
 
 def test_dashboard_main_serves_terminals_and_starts_without_diavlos(
-    free_port: int,
+    free_port: int, tmp_path: Path
 ) -> None:
     """One socket and nonce reach the server and the app; diavlos is optional.
 
     Args:
         free_port: A free port for the UI server.
+        tmp_path: Pytest temporary directory.
     """
+    # Terminals ask for tmux first, which this machine may lack.
+    tmux = tmp_path / "tmux"
+    tmux.touch()
+    tmux.chmod(0o755)
     code = """
 import sys
 import threading
@@ -304,13 +309,15 @@ vauxhall.dashboard.main.main()
         check=True,
         env={
             **os.environ,
+            "PATH": os.pathsep.join([str(tmp_path), os.environ["PATH"]]),
             "QT_QPA_PLATFORM": "offscreen",
             "VAUXHALL_DASHBOARD_PORT": str(free_port),
         },
     )
 
+    missing = "the diavlos package" if sys.platform == "linux" else "Linux"
     assert "threads: []" in result.stdout
-    assert 'terminals: {"unavailable": "Terminals need' in result.stdout
+    assert f'terminals: {{"unavailable": "Terminals need {missing}"' in result.stdout
     assert "nonce: True" in result.stdout
     # The route exists, and refuses a request that isn't from the page.
     assert "socket: 403 True" in result.stdout

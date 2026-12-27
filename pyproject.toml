@@ -140,11 +140,12 @@ reportPrivateImportUsage = "none"
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
-# The packaged tests download and install the dashboard's Qt dependencies, so
-# they run in their own CI job rather than on every suite run.
+# The packaged tests download and install the dashboard's Qt dependencies, or
+# need QtWebEngine's system libraries, so they run in their own CI job rather
+# than on every suite run.
 addopts = ["-m", "not packaged"]
 markers = [
-    "packaged: installs the built wheel and starts the dashboard it contains",
+    "packaged: starts the dashboard from the built wheel, or shows its page in QtWebEngine",
 ]
 
 [tool.coverage.run]

@@ -150,8 +150,15 @@ def test_wheel_contains_runtime_files(tmp_path: Path) -> None:
         "vauxhall/dashboard/ui/js/history.js",
         "vauxhall/dashboard/ui/js/ipc.js",
         "vauxhall/dashboard/ui/js/state.js",
+        "vauxhall/dashboard/ui/js/terminal.js",
+        "vauxhall/dashboard/ui/js/terminals.js",
         "vauxhall/dashboard/ui/logo.svg",
         "vauxhall/dashboard/ui/style.css",
+        "vauxhall/dashboard/ui/vendor/LICENSE.addon-fit",
+        "vauxhall/dashboard/ui/vendor/LICENSE.xterm",
+        "vauxhall/dashboard/ui/vendor/addon-fit.js",
+        "vauxhall/dashboard/ui/vendor/xterm.css",
+        "vauxhall/dashboard/ui/vendor/xterm.js",
         "vauxhall/core/telemetry.py",
         "vauxhall/hooks/identity.py",
         "vauxhall/hooks/claude/__init__.py",
@@ -327,7 +334,11 @@ def test_wheel_exposes_complete_package_metadata(tmp_path: Path) -> None:
 
     assert metadata["Description-Content-Type"] == "text/markdown"
     assert metadata["License-Expression"] == "MIT"
-    assert metadata.get_all("License-File") == ["LICENSE"]
+    assert metadata.get_all("License-File") == [
+        "LICENSE",
+        "vauxhall/dashboard/ui/vendor/LICENSE.addon-fit",
+        "vauxhall/dashboard/ui/vendor/LICENSE.xterm",
+    ]
     assert metadata["Author-email"] == (
         "Yiannis Papadopoulos <2738325+ipapadop@users.noreply.github.com>"
     )

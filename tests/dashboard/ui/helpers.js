@@ -9,6 +9,31 @@
 import { parseHTML } from 'linkedom';
 
 import { clearAgents } from '../../../vauxhall/dashboard/ui/js/state.js';
+// xterm.js reads the browser's globals while it loads, and a test's window is
+// too small for that. Loaded here, before any test has one, it stays loaded.
+import '../../../vauxhall/dashboard/ui/vendor/xterm.js';
+
+/** The activity pane's tabs, as in index.html. */
+export const TERMINAL_TABS = `
+    <div id="modal-tabs" role="tablist" hidden>
+        <button type="button" role="tab" id="modal-timeline-tab">Timeline</button>
+        <button type="button" role="tab" id="modal-terminal-tab">Terminal</button>
+    </div>
+`;
+
+/** The activity pane's terminal, as in index.html. */
+export const TERMINAL_PANEL = `
+    <div id="modal-terminal-panel" role="tabpanel" hidden>
+        <div id="terminal-controls">
+            <span id="terminal-status" role="status"></span>
+            <button type="button" id="terminal-take-control">Take control</button>
+            <button type="button" id="terminal-release-control" hidden>Release control</button>
+            <button type="button" id="terminal-release-keyboard" hidden>Release keyboard</button>
+            <button type="button" id="terminal-reconnect" hidden>Reconnect</button>
+        </div>
+        <div id="terminal-screen"></div>
+    </div>
+`;
 
 export const PAGE = `
     <html><body>
@@ -32,9 +57,13 @@ export const PAGE = `
             <span id="modal-agent-meta"></span>
             <button type="button" id="modal-copy-path"></button>
             <span id="modal-copy-status"></span>
-            <input id="modal-search" value="">
-            <select id="modal-state-filter"><option value="ALL" selected>All</option></select>
-            <div id="modal-history-body"></div>
+            ${TERMINAL_TABS}
+            <div id="modal-filters">
+                <input id="modal-search" value="">
+                <select id="modal-state-filter"><option value="ALL" selected>All</option></select>
+            </div>
+            <div id="modal-timeline-panel"><div id="modal-history-body"></div></div>
+            ${TERMINAL_PANEL}
         </dialog>
         <dialog id="card-menu-modal">
             <button type="button" id="card-menu-close"></button>

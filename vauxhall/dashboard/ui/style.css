@@ -375,6 +375,22 @@ header {
     opacity: 1;
 }
 
+.terminal-btn {
+    appearance: none;
+    background: var(--badge-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-color);
+    cursor: pointer;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    font-size: 0.75em;
+    padding: 1px 5px;
+}
+
+.terminal-btn:hover {
+    border-color: var(--accent-color);
+}
+
 /* Modal Styles */
 .modal {
     display: none;
@@ -443,6 +459,71 @@ header {
 .modal-filters .search-bar {
     flex: 1;
     min-width: 0;
+}
+
+/* These set display, which would otherwise override the hidden attribute. */
+.modal-tabs[hidden],
+.modal-filters[hidden],
+.modal-panel[hidden] {
+    display: none;
+}
+
+.modal-tabs {
+    display: flex;
+    gap: 4px;
+}
+
+.modal-tab {
+    appearance: none;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.9em;
+    padding: 4px 10px;
+}
+
+.modal-tab[aria-selected="true"] {
+    border-bottom-color: var(--accent-color);
+    color: var(--text-color);
+}
+
+.modal-panel {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.terminal-controls {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.terminal-status {
+    color: var(--text-muted);
+    flex: 1 1 200px;
+    font-size: 0.85em;
+}
+
+.terminal-controls button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+.terminal-screen {
+    background: var(--log-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    padding: 4px;
 }
 
 .close-btn {

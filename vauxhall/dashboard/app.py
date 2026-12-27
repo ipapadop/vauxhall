@@ -353,8 +353,11 @@ class DashboardApp:
             controlling: Whether input reaches the terminal.
 
         Returns:
-            Whether that attachment still shows the terminal.
+            Whether that attachment still shows the terminal. Taking control
+            also needs a terminal that the page may know.
         """
+        if controlling and not self._is_visible(handle):
+            return False
         return self.terminal_socket is not None and self.terminal_socket.set_control(
             handle, token, controlling=controlling
         )

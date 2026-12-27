@@ -12,7 +12,7 @@ import { closeDialog, openDialog } from './dialog.js';
 import { element } from './dom.js';
 import { WAITING_STATES, appendDetails, getDetailsString, isPositiveNumber, stateCategory } from './card.js';
 import { growFrom } from './motion.js';
-import { cardIdentity, historyDurations } from './state.js';
+import { cardIdentity, historyDurations, isPlaceholder } from './state.js';
 
 // The shortest bar, as a percentage, so brief events stay visible.
 const MIN_BAR_PERCENT = 2;
@@ -93,7 +93,8 @@ export function openHistoryModal(agentKey, agents, isSilent = false) {
         return true;
     };
     setText('modal-agent-name', agent);
-    const pathChanged = setText('modal-agent-meta', `${workspace} · session ${sessionId}`);
+    const session = isPlaceholder(card) ? 'no session yet' : `session ${sessionId}`;
+    const pathChanged = setText('modal-agent-meta', `${workspace} · ${session}`);
     // A copy outcome describes the path shown when it was copied. A live
     // move replaces it with an announcement, since the header isn't live.
     if (!isSilent || pathChanged) {

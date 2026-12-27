@@ -12,7 +12,7 @@ description = "Vauxhall Agent Dashboard & Hooks"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "vauxhall/dashboard/ui/vendor/LICENSE.*"]
 authors = [
     {name = "Yiannis Papadopoulos", email = "2738325+ipapadop@users.noreply.github.com"},
 ]
@@ -82,7 +82,7 @@ test = [
 package = true
 
 [tool.setuptools.package-data]
-"vauxhall.dashboard" = ["ui/*", "ui/js/*"]
+"vauxhall.dashboard" = ["ui/*", "ui/js/*", "ui/vendor/*"]
 
 [tool.setuptools.packages.find]
 include = ["vauxhall*"]

@@ -42,6 +42,16 @@ export function cardIdentity(card) {
 }
 
 /**
+ * Returns whether a card only stands in for a terminal whose agent has no
+ * card yet. It isn't stale, evicted, counted toward the limit, or saved.
+ * @param {HTMLElement} [card] - The agent card element.
+ * @returns {boolean} Whether the card is a placeholder.
+ */
+export function isPlaceholder(card) {
+    return card?.dataset.placeholder === 'true';
+}
+
+/**
  * Snapshots each card's identity and last known state for persistence.
  * Never includes prompt, message, command, error, token, or history content.
  * @param {object} agents - The agents state object.
@@ -49,7 +59,7 @@ export function cardIdentity(card) {
  *   state, last_seen, and env when known.
  */
 export function snapshotAgents(agents) {
-    return Object.values(agents).map(card => {
+    return Object.values(agents).filter(card => !isPlaceholder(card)).map(card => {
         const entry = {
             ...cardIdentity(card),
             state: card.dataset.state || 'Idle',
@@ -67,7 +77,7 @@ export function snapshotAgents(agents) {
  * @returns {string[]} The evicted card keys, oldest first.
  */
 export function evictAgents(maxAgents) {
-    const entries = Object.entries(agents);
+    const entries = Object.entries(agents).filter(([, card]) => !isPlaceholder(card));
     const surplus = entries.length - Math.max(maxAgents, 0);
     if (surplus <= 0) return [];
 

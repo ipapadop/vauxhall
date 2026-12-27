@@ -144,6 +144,32 @@ test('the open pane announces a live workspace move in its status region, and op
     assert.equal(status.textContent, 'Workspace changed to /home/user/project/models');
 });
 
+test('the pane\'s tabs label their panels, and the terminal\'s controls are named', () => {
+    const document = loadIndexPage();
+    const list = document.getElementById('modal-tabs');
+
+    assert.equal(list.getAttribute('role'), 'tablist');
+    assert.ok(list.getAttribute('aria-label'));
+    assert.ok(list.hasAttribute('hidden'));
+    const tabs = [...list.querySelectorAll('[role="tab"]')];
+    assert.deepEqual(tabs.map((tab) => tab.textContent), ['Timeline', 'Terminal']);
+    for (const tab of tabs) {
+        const panel = document.getElementById(tab.getAttribute('aria-controls'));
+        assert.equal(tab.tagName, 'BUTTON');
+        assert.equal(tab.getAttribute('type'), 'button');
+        assert.equal(panel.getAttribute('role'), 'tabpanel');
+        assert.equal(panel.getAttribute('aria-labelledby'), tab.id);
+    }
+    const controls = document.getElementById('terminal-controls');
+    assert.equal(controls.getAttribute('role'), 'group');
+    assert.ok(controls.getAttribute('aria-label'));
+    for (const button of controls.querySelectorAll('button')) {
+        assert.equal(button.getAttribute('type'), 'button');
+        assert.ok(button.textContent.trim());
+    }
+    assert.equal(document.getElementById('terminal-status').getAttribute('role'), 'status');
+});
+
 /**
  * Fills a grid with two cards that a name sort has to swap.
  * @param {HTMLElement} grid - The agent grid.

@@ -8,7 +8,7 @@
  * @description Main entry point for the Vauxhall Dashboard frontend.
  */
 
-import { agents, cardIdentity, setHidden, snapshotAgents } from './js/state.js';
+import { agentKey, agents, cardIdentity, isPlaceholder, isReplacedSession, setHidden, snapshotAgents } from './js/state.js';
 import { copyWorkspacePath } from './js/card.js';
 import { checkStaleness, filterGrid, renderSummary, sortGrid } from './js/grid.js';
 import { closeHistoryModal, openHistoryModal } from './js/history.js';
@@ -18,6 +18,8 @@ import { createFleet } from './js/fleet.js';
 import { initInstall } from './js/install.js';
 import { initIPC } from './js/ipc.js';
 import { initSettings } from './js/settings.js';
+import { createTerminalTab } from './js/terminal.js';
+import { createTerminals } from './js/terminals.js';
 import { cacheTheme, cachedTheme, createDebounce, createPreferenceSaver, isTheme, restorePreferences } from './js/preferences.js';
 
 /**
@@ -51,6 +53,7 @@ async function init() {
     };
     const applyTheme = (theme) => {
         document.documentElement.setAttribute('data-theme', theme);
+        terminalTab.updateTheme();
         cacheTheme(theme);
     };
     const initialTheme = cachedTheme();
@@ -90,6 +93,27 @@ async function init() {
     const refreshModal = () => {
         if (historyTarget.key) openHistoryModal(historyTarget.key, agents, true);
     };
+    const announceInPane = (text) => {
+        const status = document.getElementById('modal-copy-status');
+        if (status) status.textContent = text;
+    };
+    const terminalTab = createTerminalTab({
+        ipc: window.ipc?.DashboardIPC,
+        announce: (text) => {
+            document.getElementById('terminal-status').textContent = text;
+        },
+        onTimeline: () => {
+            // An ended terminal's placeholder has left no timeline to show.
+            if (!agents[historyTarget.key]) {
+                closeModal();
+                return;
+            }
+            refreshModal();
+            const body = document.getElementById('modal-history-body');
+            body.scrollTop = body.scrollHeight;
+        },
+    });
+    modal?.addEventListener('close', () => terminalTab.hide());
 
     const cardMenuModal = document.getElementById('card-menu-modal');
     const menuTarget = dialogTarget(cardMenuModal);
@@ -117,15 +141,58 @@ async function init() {
         openPane: (key, opener) => {
             historyTarget.key = key;
             historyTarget.opener = opener;
+            terminalTab.retarget(terminals.handleFor(key));
             openHistoryModal(key, agents);
         },
         openMenu: (key, opener) => {
+            // No event would bring a hidden placeholder back.
+            document.getElementById('card-menu-hide').hidden = isPlaceholder(agents[key]);
             menuTarget.key = key;
             menuTarget.opener = opener;
             openDialog(cardMenuModal);
         },
         onRemoved: closeDialogsFor,
     });
+
+    // Opens the pane on a terminal's tab, from its card or once it is launched.
+    const openTerminal = (handle, opener = null) => {
+        const key = terminals.keyFor(handle);
+        if (!agents[key]) return;
+        historyTarget.key = key;
+        historyTarget.opener = opener;
+        openHistoryModal(key, agents);
+        terminalTab.show(handle);
+    };
+    const terminals = createTerminals(fleet, { openTerminal });
+
+    // Updates the terminals' cards. The open pane stays with its terminal when
+    // another card takes over, and leaves a terminal that is gone.
+    const applyTerminals = (list) => {
+        const key = historyTarget.key;
+        const shown = terminalTab.handle;
+        const followed = shown ?? (isPlaceholder(agents[key]) ? terminals.handleFor(key) : null);
+        terminals.apply(list);
+        if (menuTarget.key && !agents[menuTarget.key]) closeMenu();
+        if (!key) return;
+
+        const next = terminals.keyFor(followed);
+        if (next && next !== key) {
+            historyTarget.key = next;
+            historyTarget.opener = agents[next].querySelector('.agent-workspace');
+            refreshModal();
+            announceInPane(isPlaceholder(agents[next]) ? '' : `Now showing session ${cardIdentity(agents[next]).session_id}`);
+        }
+        terminalTab.retarget(terminals.handleFor(historyTarget.key));
+        if (terminalTab.handle === null && !agents[historyTarget.key]) closeModal();
+        else if (shown !== null && terminalTab.handle === null) announceInPane('The terminal has closed');
+    };
+
+    // Re-applies the filter, sort, and totals after the cards change.
+    const refreshGrid = () => {
+        if (searchInput?.value) filterGrid(searchInput.value.toLowerCase(), agents);
+        if (sortSelect?.value) sortGrid(sortSelect.value, grid, attentionFirstToggle?.checked);
+        refreshSummary();
+    };
 
     // Persists card identity and last known state (never prompt, message,
     // command, error, token, or history content) so the grid can be redrawn
@@ -148,14 +215,16 @@ async function init() {
 
     document.getElementById('clear-btn')?.addEventListener('click', () => {
         fleet.clear();
+        applyTerminals();
         restoreCancelled = true;
-        refreshSummary();
+        refreshGrid();
         scheduleCardSave();
     });
 
     document.getElementById('clear-stale-btn')?.addEventListener('click', () => {
         fleet.removeStale();
-        refreshSummary();
+        applyTerminals();
+        refreshGrid();
         scheduleCardSave();
     });
 
@@ -258,12 +327,18 @@ async function init() {
             }
         }
 
+        let terminalChanges = 0;
         initIPC({
             onAgentUpdate: (data) => {
+                if (isReplacedSession(data)) {
+                    terminals.release(agentKey(data));
+                    applyTerminals();
+                }
                 const update = fleet.apply(data, maxActiveAgents);
                 if (!update) return;
+                applyTerminals();
                 if (update.removed) {
-                    refreshSummary();
+                    refreshGrid();
                     scheduleCardSave();
                     return;
                 }
@@ -274,10 +349,7 @@ async function init() {
                 // Push live updates to the history modal if it's viewing this agent
                 if (historyTarget.key === update.key) openHistoryModal(update.key, agents, true);
 
-                // Re-apply filter and sort to keep view consistent
-                if (searchInput?.value) filterGrid(searchInput.value.toLowerCase(), agents);
-                if (sortSelect?.value) sortGrid(sortSelect.value, grid, attentionFirstToggle?.checked);
-                refreshSummary();
+                refreshGrid();
                 scheduleCardSave();
             },
             onStatusUpdate: (msg) => {
@@ -288,13 +360,19 @@ async function init() {
                 maxActiveAgents = changed.max_active_agents;
 
                 fleet.applySettings(changed.agent_denylist ?? [], maxActiveAgents);
+                applyTerminals();
 
                 checkStaleness(agents, staleThresholdMs);
-                refreshSummary();
+                refreshGrid();
                 scheduleCardSave();
             },
             onInstallOutput: install?.onOutput,
             onInstallDone: install?.onDone,
+            onTerminalsChanged: (list) => {
+                terminalChanges++;
+                applyTerminals(list);
+                refreshGrid();
+            },
             onReady: () => {
                 if (status) status.innerText = "Connected to Agent Fleet";
             },
@@ -303,6 +381,21 @@ async function init() {
                 if (status) status.innerText = err;
             }
         });
+
+        // Not awaited, like the preferences. A list that changed while the
+        // reply was on its way may be newer than the reply, so it asks again.
+        const loadTerminals = async () => {
+            let list, changes;
+            do {
+                changes = terminalChanges;
+                ({ terminals: list } = JSON.parse(await window.ipc.DashboardIPC.get_terminals()));
+            } while (changes !== terminalChanges);
+            applyTerminals(list);
+            refreshGrid();
+        };
+        if (window.ipc?.DashboardIPC?.get_terminals) {
+            loadTerminals().catch(err => console.error('Failed to list the terminals:', err));
+        }
 
         // Start staleness check every 10 seconds; the open pane's newest
         // entry counts up with it.

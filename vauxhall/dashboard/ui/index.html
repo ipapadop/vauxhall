@@ -7,6 +7,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Vauxhall Dashboard</title>
+    <link rel="stylesheet" href="vendor/xterm.css">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -63,7 +64,11 @@
                         <button type="button" id="modal-copy-path" class="secondary-btn">Copy path</button>
                         <span id="modal-copy-status" class="modal-copy-status" role="status" aria-live="polite"></span>
                     </div>
-                    <div class="modal-filters">
+                    <div id="modal-tabs" class="modal-tabs" role="tablist" aria-label="Agent views" hidden>
+                        <button type="button" role="tab" id="modal-timeline-tab" class="modal-tab" aria-controls="modal-timeline-panel" aria-selected="true">Timeline</button>
+                        <button type="button" role="tab" id="modal-terminal-tab" class="modal-tab" aria-controls="modal-terminal-panel" aria-selected="false" tabindex="-1">Terminal</button>
+                    </div>
+                    <div id="modal-filters" class="modal-filters">
                         <input type="text" id="modal-search" autofocus placeholder="Filter history logs..." class="search-bar" aria-label="Filter history entries">
                         <select id="modal-state-filter" class="secondary-btn" aria-label="Filter history by state">
                             <option value="ALL">All States</option>
@@ -76,8 +81,22 @@
                 </div>
                 <button type="button" class="close-btn" title="Close activity" aria-label="Close activity">&times;</button>
             </div>
-            <div id="modal-history-body" class="modal-body" tabindex="0" role="log" aria-label="Activity timeline">
-                <!-- Timeline items will be injected here -->
+            <div id="modal-timeline-panel" class="modal-panel" role="tabpanel" aria-labelledby="modal-timeline-tab">
+                <div id="modal-history-body" class="modal-body" tabindex="0" role="log" aria-label="Activity timeline">
+                    <!-- Timeline items will be injected here -->
+                </div>
+            </div>
+            <div id="modal-terminal-panel" class="modal-panel" role="tabpanel" aria-labelledby="modal-terminal-tab" hidden>
+                <div id="terminal-controls" class="terminal-controls" role="group" aria-label="Terminal controls">
+                    <span id="terminal-status" class="terminal-status" role="status" aria-live="polite"></span>
+                    <button type="button" id="terminal-take-control" class="secondary-btn">Take control</button>
+                    <button type="button" id="terminal-release-control" class="secondary-btn" hidden>Release control</button>
+                    <button type="button" id="terminal-release-keyboard" class="secondary-btn" title="Leave the terminal (Ctrl+Shift+F6)" aria-keyshortcuts="Control+Shift+F6" hidden>Release keyboard</button>
+                    <button type="button" id="terminal-reconnect" class="secondary-btn" hidden>Reconnect</button>
+                </div>
+                <div id="terminal-screen" class="terminal-screen">
+                    <!-- xterm.js is opened here -->
+                </div>
             </div>
         </div>
     </dialog>

@@ -87,6 +87,7 @@ export function createCard(data, openPaneCallback, openMenuCallback) {
             </div>
             <div class="header-actions">
                 <div class="status-badge" title="Current agent state">Idle</div>
+                <button type="button" class="terminal-btn" title="Open the agent's terminal" hidden>&gt;_</button>
                 <button type="button" class="menu-icon" title="Agent options">⋮</button>
             </div>
         </div>
@@ -115,6 +116,11 @@ export function createCard(data, openPaneCallback, openMenuCallback) {
         e.stopPropagation();
         openMenuCallback?.(menuButton);
     });
+    const terminalButton = card.querySelector('.terminal-btn');
+    terminalButton.addEventListener('click', (e) => {
+        e.stopPropagation();
+        card.openTerminal?.(terminalButton);
+    });
 
     // The workspace button is the keyboard route to the whole-card click; its
     // click bubbles here, and focus returns to it when the pane closes.
@@ -123,6 +129,46 @@ export function createCard(data, openPaneCallback, openMenuCallback) {
     setWorkspace(card, data);
 
     return card;
+}
+
+/**
+ * Creates the card that stands in for a terminal whose agent has no card yet.
+ * @param {object} data - The agent's name, its workspace, and the terminal's handle.
+ * @param {string} data.agent - The agent's published name.
+ * @param {string} data.workspace - The directory the agent started in.
+ * @param {string} data.handle - The terminal's handle.
+ * @param {Function} openTerminalCallback - Called with the control to focus
+ *   again when the card or its terminal button is activated.
+ * @param {Function} openMenuCallback - Called with the menu button when it is activated.
+ * @returns {HTMLElement} The created card.
+ */
+export function createPlaceholder({ agent, workspace, handle }, openTerminalCallback, openMenuCallback) {
+    const card = createCard(
+        { agent, workspace, session_id: `terminal:${handle}`, env: 'local' }, openTerminalCallback, openMenuCallback,
+    );
+    card.dataset.placeholder = 'true';
+    card.dataset.lastSeen = String(Date.now());
+    card.title = 'Click to open the terminal';
+    card.querySelector('.agent-session').textContent = 'No session yet';
+    card.querySelector('.status-badge').textContent = 'Terminal';
+    card.querySelector('.log-area').textContent = 'No telemetry yet';
+    card.querySelector('.last-seen-timer').textContent = '';
+    const workspaceButton = card.querySelector('.agent-workspace');
+    workspaceButton.title = 'Open the terminal';
+    workspaceButton.setAttribute('aria-label', card.querySelector('.terminal-btn').getAttribute('aria-label'));
+    showTerminalButton(card, openTerminalCallback);
+    return card;
+}
+
+/**
+ * Shows a card's terminal button, or hides it.
+ * @param {HTMLElement} card - The agent card element.
+ * @param {Function | null} openTerminalCallback - Called with the button when
+ *   it is activated; `null` hides it.
+ */
+export function showTerminalButton(card, openTerminalCallback) {
+    card.openTerminal = openTerminalCallback;
+    card.querySelector('.terminal-btn').hidden = !openTerminalCallback;
 }
 
 /**
@@ -149,6 +195,7 @@ function setWorkspace(card, data) {
     const { agent, session_id: sessionId } = cardIdentity(card);
     workspaceButton.textContent = workspace;
     workspaceButton.setAttribute('aria-label', `Open activity for ${agent} in ${workspace}, session ${sessionId}`);
+    card.querySelector('.terminal-btn').setAttribute('aria-label', `Open terminal for ${agent} in ${workspace}, session ${sessionId}`);
     card.querySelector('.menu-icon').setAttribute('aria-label', `Options for ${agent} in ${workspace}, session ${sessionId}`);
 }
 

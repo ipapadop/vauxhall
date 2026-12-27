@@ -968,6 +968,27 @@ def test_control_terminal_asks_the_socket(
     socket.set_control.assert_called_once_with("h1", "t", controlling=True)
 
 
+def test_a_denylisted_agents_terminal_can_only_be_released() -> None:
+    """Its page may stop typing, but not start, while the terminal is open."""
+    socket = MagicMock()
+    socket.set_control.return_value = True
+    dashboard = _terminal_app(_terminal(), socket=socket)
+    take, release = (
+        json.dumps({"handle": "h1", "token": "t", "controlling": controlling})
+        for controlling in (True, False)
+    )
+
+    with patch(
+        "vauxhall.dashboard.app.settings.dashboard.agent_denylist", ["Claude Code"]
+    ):
+        taken = json.loads(dashboard.ipc.control_terminal(take))
+        released = json.loads(dashboard.ipc.control_terminal(release))
+
+    assert taken == {"ok": False}
+    assert released == {"ok": True}
+    socket.set_control.assert_called_once_with("h1", "t", controlling=False)
+
+
 def test_launch_and_end_only_start_the_work(tmp_path: Path) -> None:
     """The bridge answers at once, and leaves an open terminal to end by itself.
 

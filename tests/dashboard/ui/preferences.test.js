@@ -15,6 +15,8 @@ import {
     restorePreferences,
 } from '../../../vauxhall/dashboard/ui/js/preferences.js';
 
+import { TERMINAL_PANEL, TERMINAL_TABS } from './helpers.js';
+
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 /**
@@ -261,7 +263,12 @@ function dashboardPage(t, ipc, storage = {}) {
                 <option value="recent">Recent</option>
             </select>
             <div id="agent-grid"></div>
-            <dialog id="history-modal"></dialog>
+            <dialog id="history-modal">
+                ${TERMINAL_TABS}
+                <div id="modal-filters"></div>
+                <div id="modal-timeline-panel"></div>
+                ${TERMINAL_PANEL}
+            </dialog>
             <select id="modal-state-filter">
                 <option value="ALL" selected>All</option>
                 <option value="Error">Error</option>

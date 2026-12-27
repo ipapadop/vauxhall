@@ -8,7 +8,11 @@ import hashlib
 import pytest
 
 from vauxhall.core.telemetry import MAX_SESSION_ID_LENGTH, MAX_WORKSPACE_LENGTH
-from vauxhall.hooks.identity import publishable_workspace, resolve_session_id
+from vauxhall.hooks.identity import (
+    publishable_workspace,
+    resolve_session_id,
+    terminal_handle,
+)
 
 
 @pytest.mark.parametrize(
@@ -132,3 +136,38 @@ def test_publishable_workspace_hashes_a_lone_surrogate() -> None:
     published = publishable_workspace("/home/" + "\ud800" * MAX_WORKSPACE_LENGTH)
 
     assert published.startswith("/home/")
+
+
+@pytest.mark.parametrize("value", ["", "-x", "a b", "a" * 41, "../x", "abc\n"])
+def test_terminal_handle_ignores_malformed_values(value: str) -> None:
+    """A value that isn't a session handle is not published.
+
+    Args:
+        value: The case's variable value.
+    """
+    assert terminal_handle({"VAUXHALL_TUNNEL_SESSION": value}) is None
+
+
+@pytest.mark.parametrize("value", ["02c98030-8f8c", "a" * 40, "A_b.c-9"])
+def test_terminal_handle_reads_a_valid_handle(value: str) -> None:
+    """A well-formed handle is read unchanged.
+
+    Args:
+        value: The case's handle.
+    """
+    assert terminal_handle({"VAUXHALL_TUNNEL_SESSION": value}) == value
+
+
+def test_terminal_handle_defaults_to_the_process_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without an explicit mapping, the process environment is read.
+
+    Args:
+        monkeypatch: Pytest monkeypatch fixture.
+    """
+    assert terminal_handle() is None
+
+    monkeypatch.setenv("VAUXHALL_TUNNEL_SESSION", "02c98030-8f8c")
+
+    assert terminal_handle() == "02c98030-8f8c"

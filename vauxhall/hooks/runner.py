@@ -12,8 +12,13 @@ from typing import Any
 
 from vauxhall.core.config import ConfigurationError
 from vauxhall.core.logging import get_logger
+from vauxhall.core.telemetry import MAX_DETAIL_COUNT
 from vauxhall.hooks.events import EventHandler, Telemetry
-from vauxhall.hooks.identity import publishable_workspace, resolve_session_id
+from vauxhall.hooks.identity import (
+    publishable_workspace,
+    resolve_session_id,
+    terminal_handle,
+)
 from vauxhall.hooks.text import truncate_text
 
 logger = get_logger(__name__)
@@ -41,12 +46,14 @@ def event_workspace(
         return None
 
 
-def publish_telemetry(
+def publish_telemetry(  # noqa: PLR0913
     input_data: dict[str, Any],
     agent: str,
     handlers: Mapping[str, EventHandler],
     publish: Callable[[list[dict[str, Any]]], bool] | None = None,
     messages: list[str] | None = None,
+    *,
+    environment: Mapping[str, str] | None = None,
 ) -> None:
     """Translate one hook event with its handler and publish the telemetry.
 
@@ -59,6 +66,8 @@ def publish_telemetry(
         publish: Publishes the events, defaulting to
             ``vauxhall.hooks.client.publish``.
         messages: Interim assistant messages to publish before the event.
+        environment: Environment to read the terminal handle from, defaulting
+            to the process environment.
     """
     hook_type = input_data.get("hook_event_name")
     handler = handlers.get(hook_type) if isinstance(hook_type, str) else None
@@ -84,6 +93,14 @@ def publish_telemetry(
         from vauxhall.hooks.client import publish  # noqa: PLC0415
 
     workspace = publishable_workspace(workspace)
+    handle = terminal_handle(environment)
+    if handle is not None:
+        events = [
+            (state, {**details, "tunnel_session": handle})
+            if len(details) < MAX_DETAIL_COUNT
+            else (state, details)
+            for state, details in events
+        ]
     publish(
         [
             {

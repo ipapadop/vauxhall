@@ -121,14 +121,17 @@ def test_styles_need_the_nonce_of_this_server(server: UIServer, ui_dir: Path) ->
         server: The running server.
         ui_dir: The directory to serve.
     """
-    policy = get(server, "/").getheader("Content-Security-Policy") or ""
-    directives = dict(part.strip().split(" ", 1) for part in policy.split(";"))
+    policy = get(server, "/").getheader("Content-Security-Policy")
     other = UIServer(ui_dir, 0)
     other.close(1.0)
 
-    assert directives["style-src"] == f"'self' 'nonce-{server.style_nonce}'"
-    assert directives["script-src"] == "'self'"
-    assert "unsafe-inline" not in policy
+    # Spelled out, so that loosening any directive fails here.
+    assert policy == (
+        "default-src 'self'; script-src 'self'; "
+        f"style-src 'self' 'nonce-{server.style_nonce}'; "
+        "img-src 'self'; connect-src 'self'; object-src 'none'; "
+        "base-uri 'none'; form-action 'none'"
+    )
     assert len(server.style_nonce) >= 22
     assert server.style_nonce != other.style_nonce
 

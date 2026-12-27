@@ -11,11 +11,13 @@ import json
 import os
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 
-# Runs in the page: the real tab with a fake bridge and socket.
-PAGE = r"""
+# Both scripts run in the page: they show the real tab, then say READY for the
+# keys and define report(), which logs the result.
+SETUP = r"""
 (async () => {
     const violations = [];
     document.addEventListener('securitypolicyviolation', (event) => {
@@ -24,7 +26,15 @@ PAGE = r"""
     const { createTerminalTab } = await import(`${location.origin}/js/terminal.js`);
     const { openDialog } = await import(`${location.origin}/js/dialog.js`);
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const dialog = document.getElementById('history-modal');
+"""
+END = """
+    console.log('READY');
+})().catch((error) => console.log('FAILED', error.stack));
+"""
 
+# A fake bridge and socket.
+FAKE_SOCKET = r"""
     let socket;
     const sent = [];
     class FakeSocket {
@@ -46,7 +56,6 @@ PAGE = r"""
         announce() {},
     });
 
-    const dialog = document.getElementById('history-modal');
     openDialog(dialog);
     tab.show('h1');
     while (!socket) await wait(20);
@@ -61,7 +70,7 @@ PAGE = r"""
 
     const probe = document.body.appendChild(document.createElement('i'));
     probe.style.color = 'var(--error-color)';
-    window.report = () => JSON.stringify({
+    window.report = () => console.log('REPORT', JSON.stringify({
         colors: Object.fromEntries([...document.querySelectorAll('.xterm-rows span')]
             .filter((span) => span.textContent.trim())
             .map((span) => [span.textContent.trim(), getComputedStyle(span).color])),
@@ -69,9 +78,55 @@ PAGE = r"""
         open: dialog.open,
         sent,
         violations,
+    }));
+"""
+
+# The page's own WebSocket, and a bridge that asks the Python side.
+REAL_SOCKET = r"""
+    const waiting = [];
+    window.answer = (result) => waiting.shift()(result);
+    const ask = (method) => (argument) => new Promise((resolve) => {
+        waiting.push(resolve);
+        console.log('ASK', JSON.stringify([method, argument]));
     });
-    console.log('READY');
-})().catch((error) => console.log('FAILED', error.stack));
+    const said = [];
+    const tab = createTerminalTab({
+        ipc: {
+            open_terminal: ask('open_terminal'),
+            control_terminal: ask('control_terminal'),
+        },
+        describe: () => 'Claude Code, launched in /work',
+        announce: (text) => said.push(text),
+    });
+    const output = async (text) => {
+        const rows = () => document.querySelector('.xterm-rows')?.textContent ?? '';
+        while (!rows().includes(text)) await wait(20);
+        return true;
+    };
+
+    openDialog(dialog);
+    tab.show('h1');
+    const ready = await output('ready');
+    const identity = document.getElementById('terminal-identity');
+    const named = identity.checkVisibility() && identity.textContent;
+    document.getElementById('terminal-take-control').click();
+    while (!said.at(-1).startsWith('Controlling')) await wait(20);
+    window.report = async () => console.log('REPORT', JSON.stringify({
+        ready,
+        named,
+        echoed: await output('got:HI'),
+        violations,
+    }));
+"""
+
+# Takes the terminal as terminal_child does. The terminal itself echoes what is
+# typed, so the program answers in capitals.
+PROGRAM = """
+import fcntl, sys, termios
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+print("ready", flush=True)
+for line in sys.stdin:
+    print("got:" + line.strip().upper(), flush=True)
 """
 
 CHILD = """
@@ -85,32 +140,52 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication
 
 from vauxhall.dashboard.app import UI_DIR
+from vauxhall.dashboard.terminal_socket import TerminalSocket
 from vauxhall.dashboard.ui_server import UIServer
+
+script, program, *keys = sys.argv[1:]
 
 class Page(QWebEnginePage):
     def javaScriptConsoleMessage(self, level, message, line, source):
         print(message, file=sys.stderr, flush=True)
-        if message == "READY":
+        kind, _, text = message.partition(" ")
+        if kind == "READY":
             QTimer.singleShot(0, press_keys)
-        elif message.startswith("FAILED"):
+        elif kind == "ASK":
+            QTimer.singleShot(0, lambda: answer(*json.loads(text)))
+        elif kind == "REPORT":
+            print(text, flush=True)
+            # After this callback, inside which Qt can't destroy the page.
+            QTimer.singleShot(0, app.quit)
+        elif kind == "FAILED":
             app.exit(1)
 
 def press_keys():
-    for key in [Qt.Key.Key_A] + [Qt.Key.Key_Escape] * 4:
-        QTest.keyClick(view.focusProxy(), key)
+    for key in keys:
+        QTest.keyClick(view.focusProxy(), Qt.Key["Key_" + key])
         QTest.qWait(100)
-    page.runJavaScript("report()", 0, finish)
+    page.runJavaScript("report()")
 
-def finish(report):
-    print(report)
-    app.quit()
+def answer(method, argument):
+    if method == "open_terminal":
+        token = terminal.issue(argument)
+        result = {"ok": True, "token": token, "nonce": server.style_nonce}
+    else:
+        asked = json.loads(argument)
+        result = {
+            "ok": terminal.set_control(
+                asked["handle"], asked["token"], controlling=asked["controlling"]
+            )
+        }
+    page.runJavaScript(f"answer({json.dumps(json.dumps(result))})")
 
 app = QApplication([])
-server = UIServer(UI_DIR, 0)
+terminal = TerminalSocket(lambda _handle: [sys.executable, "-c", program])
+server = UIServer(UI_DIR, 0, terminal)
 view = QWebEngineView()
 page = Page(view)
 view.setPage(page)
-script = sys.argv[1].replace("NONCE", json.dumps(server.style_nonce))
+script = script.replace("NONCE", json.dumps(server.style_nonce))
 page.loadFinished.connect(lambda _: page.runJavaScript(script))
 view.resize(1000, 800)
 view.show()
@@ -123,12 +198,24 @@ sys.exit(status)
 """
 
 
-@pytest.mark.packaged
-@pytest.mark.skipif(sys.platform != "linux", reason="terminals need Linux")
-def test_the_terminal_tab_works_under_the_pages_policy() -> None:
-    """Output keeps its colors, queries get no answer, and Escape reaches the agent."""
+pytestmark = [
+    pytest.mark.packaged,
+    pytest.mark.skipif(sys.platform != "linux", reason="terminals need Linux"),
+]
+
+
+def _run(script: str, *keys: str) -> dict[str, Any]:
+    """Show the page, run a script in it, and press keys.
+
+    Args:
+        script: The part between ``SETUP`` and ``END``.
+        *keys: The keys, as Qt names them.
+
+    Returns:
+        What the script reports.
+    """
     result = subprocess.run(
-        [sys.executable, "-c", CHILD, PAGE],
+        [sys.executable, "-c", CHILD, SETUP + script + END, PROGRAM, *keys],
         capture_output=True,
         text=True,
         check=False,
@@ -143,7 +230,15 @@ def test_the_terminal_tab_works_under_the_pages_policy() -> None:
     )
 
     assert result.returncode == 0, result.stderr
-    report = json.loads(result.stdout.splitlines()[-1])
+    # Also what the page violated before the script listened.
+    assert "Content Security Policy" not in result.stderr
+    return json.loads(result.stdout.splitlines()[-1])
+
+
+def test_the_terminal_tab_works_under_the_pages_policy() -> None:
+    """Output keeps its colors, queries get no answer, and Escape reaches the agent."""
+    report = _run(FAKE_SOCKET, "A", *["Escape"] * 4)
+
     assert report["violations"] == []
     assert report["colors"] == {
         "palette": report["red"],
@@ -153,3 +248,13 @@ def test_the_terminal_tab_works_under_the_pages_policy() -> None:
     # The keys, and no answer to a query.
     assert bytes(report["sent"]) == b"a" + b"\x1b" * 4
     assert report["open"] is True
+
+
+def test_the_page_reaches_a_program_through_the_real_socket() -> None:
+    """The policy lets the page connect, and output and controlled input pass."""
+    assert _run(REAL_SOCKET, "H", "I", "Return") == {
+        "ready": True,
+        "named": "Claude Code, launched in /work",
+        "echoed": True,
+        "violations": [],
+    }

@@ -33,8 +33,12 @@ def isolated_home(
     monkeypatch.setattr(Path, "home", lambda: home)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
+    # The last two can move the diavlos session registry out of the home.
     for name in list(os.environ):
-        if name.startswith("VAUXHALL_"):
+        if name.startswith("VAUXHALL_") or name in {
+            "DIAVLOS_REGISTRY",
+            "XDG_STATE_HOME",
+        }:
             monkeypatch.delenv(name)
     return home
 

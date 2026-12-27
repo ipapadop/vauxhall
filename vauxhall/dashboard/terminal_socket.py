@@ -25,6 +25,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Coroutine
+from contextlib import suppress
 from typing import Any, TypeVar
 
 from aiohttp import WSCloseCode, WSMsgType, web
@@ -68,6 +69,8 @@ class _Connection:
         """Start without a terminal, view-only."""
         self.stopping = asyncio.Event()
         self.ended = asyncio.Event()
+        # The spent token it was opened with, set before it is attached.
+        self.token = b""
         self._lock = threading.Lock()
         self._controlling = False
         self._pending = bytearray()
@@ -184,7 +187,7 @@ class TerminalSocket:
         Returns:
             Its handle, or ``None`` if it is unknown, used, or expired.
         """
-        sent = token.encode("utf-8", "surrogatepass")
+        sent = _encoded(token)
         with self._lock:
             now = self._clock()
             matches = [
@@ -193,21 +196,24 @@ class TerminalSocket:
             self._tokens = [entry for entry in self._tokens if entry not in matches]
         return next((handle for _, handle, end in matches if now < end), None)
 
-    def set_control(self, handle: str, controlling: bool) -> bool:  # noqa: FBT001
+    def set_control(self, handle: str, token: str, *, controlling: bool) -> bool:
         """Let the page that shows a terminal type into it, or stop it.
 
-        This lasts for the current attachment only.
+        This is for one attachment only, so a request that comes after another
+        page took over the terminal changes nothing.
 
         Args:
             handle: The terminal's handle.
+            token: The token that the attachment was opened with.
             controlling: Whether input reaches the terminal.
 
         Returns:
-            Whether a page shows the terminal.
+            Whether that attachment still shows the terminal.
         """
+        sent = _encoded(token)
         with self._lock:
             connection = self._attachments.get(handle)
-            if connection is None:
+            if connection is None or not hmac.compare_digest(connection.token, sent):
                 return False
             connection.set_control(controlling=controlling)
             return True
@@ -242,7 +248,11 @@ class TerminalSocket:
             connection.stopping.set()
         self._connections.add(connection)
         try:
-            code = await self._serve(ws, connection)
+            try:
+                code = await self._serve(ws, connection)
+            except Exception:
+                logger.exception("A terminal's socket failed")
+                code = WSCloseCode.INTERNAL_ERROR
             await _close(ws, transport, code)
         except BaseException:
             transport.abort()
@@ -276,7 +286,8 @@ class TerminalSocket:
             return WSCloseCode.OK
         if accepted is None:
             return REFUSED
-        handle, size = accepted
+        handle, token, size = accepted
+        connection.token = _encoded(token)
         self._register(handle, connection)
         try:
             terminal, child = _start(self._argv(handle), size)
@@ -297,14 +308,15 @@ class TerminalSocket:
 
     async def _accept(
         self, ws: web.WebSocketResponse
-    ) -> tuple[str, tuple[int, int]] | None:
+    ) -> tuple[str, str, tuple[int, int]] | None:
         """Read a page's first message.
 
         Args:
             ws: The open socket.
 
         Returns:
-            The handle and size of the terminal to open, or ``None`` to refuse.
+            The handle to attach to, its token, and the terminal's size, or
+            ``None`` to refuse.
         """
         try:
             async with asyncio.timeout(self._first_message_seconds):
@@ -315,10 +327,9 @@ class TerminalSocket:
             return None
         fields = _fields(message.data)
         token = fields.get("token")
-        handle = self._redeem(token) if isinstance(token, str) else None
-        if handle is None:
+        if not isinstance(token, str) or (handle := self._redeem(token)) is None:
             return None
-        return handle, _size(fields) or _DEFAULT_SIZE
+        return handle, token, _size(fields) or _DEFAULT_SIZE
 
     def _register(self, handle: str, connection: _Connection) -> None:
         """Make a connection the only one that shows a terminal.
@@ -347,6 +358,18 @@ class TerminalSocket:
         connection.set_control(controlling=False)
 
 
+def _encoded(token: str) -> bytes:
+    """Return a token as bytes, which a constant-time comparison needs.
+
+    Args:
+        token: The token, in which a page can send any characters.
+
+    Returns:
+        The bytes.
+    """
+    return token.encode("utf-8", "surrogatepass")
+
+
 def _from_own_page(request: web.Request, transport: asyncio.BaseTransport) -> bool:
     """Tell whether a request comes from a page that this server served.
 
@@ -371,12 +394,14 @@ async def _first_result(
 ) -> _Result | None:
     """Run coroutines until one ends or the event is set, then cancel the rest.
 
+    A failure other than the page's leaving is raised.
+
     Args:
         stopping: The event.
         *coroutines: The coroutines.
 
     Returns:
-        The result of the first to end, or ``None`` if none did or it failed.
+        The result of the first to end, or ``None`` if none did or the page left.
     """
     stop = asyncio.create_task(stopping.wait())
     tasks = [asyncio.create_task(coroutine) for coroutine in coroutines]
@@ -388,11 +413,8 @@ async def _first_result(
             task.cancel()
         await asyncio.gather(stop, *tasks, return_exceptions=True)
     for task in finished:
-        error = task.exception()
-        if error is None:
+        with suppress(ConnectionError):  # The page left.
             return task.result()
-        if not isinstance(error, ConnectionError):  # The page left.
-            logger.error("A terminal's socket failed", exc_info=error)
     return None
 
 

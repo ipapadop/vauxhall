@@ -305,3 +305,137 @@ def test_ipc_open_url_reports_a_browser_failure() -> None:
     ipc.open_browser = fail
 
     assert ipc.open_url("https://github.com/ipapadop/vauxhall") is False
+
+
+@pytest.mark.parametrize(
+    ("payload", "error"),
+    [
+        ("not json", "Invalid launch request"),
+        ("[]", "Invalid launch request"),
+        ({"agent": "claude"}, "Not an absolute path"),
+        ({"path": "relative", "agent": "claude"}, "Not an absolute path"),
+        ({"path": "DIR/missing", "agent": "claude"}, "Not a directory"),
+        ({"path": "DIR"}, "Choose a known agent"),
+        ({"path": "DIR", "agent": "vim"}, "Choose a known agent"),
+        ({"path": "DIR", "agent": ["claude"]}, "Choose a known agent"),
+    ],
+    ids=str,
+)
+def test_launch_agent_rejects_bad_requests(
+    tmp_path: Path, payload: object, error: str
+) -> None:
+    """Invalid paths and agents never start a session.
+
+    Args:
+        tmp_path: An existing directory.
+        payload: The request, with a placeholder for the directory.
+        error: The start of the expected error.
+    """
+    if isinstance(payload, dict):
+        directory = json.dumps(str(tmp_path))[1:-1]
+        payload = json.dumps(payload).replace("DIR", directory)
+    terminals = MagicMock()
+
+    result = json.loads(DashboardIPC(terminals=terminals).launch_agent(payload))
+
+    assert result["ok"] is False
+    assert result["error"].startswith(error)
+    assert terminals.mock_calls == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "not json",
+        "[]",
+        "{}",
+        '{"handle": "h", "controlling": true}',
+        '{"handle": "h", "token": 1, "controlling": true}',
+        '{"handle": ["h"], "token": "t", "controlling": true}',
+        '{"handle": "h", "token": "t", "controlling": 1}',
+        '{"handle": "h", "token": "t"}',
+    ],
+)
+def test_control_terminal_rejects_bad_requests(payload: str) -> None:
+    """Only a complete request changes who may type.
+
+    Args:
+        payload: The request.
+    """
+    terminals = MagicMock()
+
+    result = DashboardIPC(terminals=terminals).control_terminal(payload)
+
+    assert json.loads(result) == {"ok": False}
+    assert terminals.mock_calls == []
+
+
+def _ask_every_terminal_method(ipc: DashboardIPC, directory: Path) -> list[dict]:
+    """Call each terminal method with a valid request.
+
+    Args:
+        ipc: The bridge.
+        directory: An existing directory.
+
+    Returns:
+        The results of ``get_terminals``, ``control_terminal``, and the others.
+    """
+    control = json.dumps({"handle": "h", "token": "secret", "controlling": True})
+    launch = json.dumps({"path": str(directory), "agent": "claude"})
+    return [
+        json.loads(result)
+        for result in (
+            ipc.get_terminals(),
+            ipc.control_terminal(control),
+            ipc.launch_agent(launch),
+            ipc.open_terminal("h"),
+            ipc.end_agent("h"),
+        )
+    ]
+
+
+def test_terminal_methods_without_a_backend(tmp_path: Path) -> None:
+    """Without a backend there is no terminal, and nothing raises.
+
+    Args:
+        tmp_path: An existing directory.
+    """
+    listed, controlled, *others = _ask_every_terminal_method(DashboardIPC(), tmp_path)
+
+    reason = "Terminals are unavailable"
+    assert listed == {"unavailable": reason, "terminals": []}
+    assert controlled == {"ok": False}
+    assert others == [{"ok": False, "error": reason}] * 3
+
+
+def test_terminal_backend_errors_are_reported(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A failing backend is logged without the token, and reported.
+
+    Args:
+        tmp_path: An existing directory.
+        caplog: Captures the errors.
+    """
+    fault = MagicMock(side_effect=RuntimeError("fault"))
+    ipc = DashboardIPC(
+        terminals=MagicMock(
+            get_terminals=fault,
+            launch_agent=fault,
+            open_terminal=fault,
+            control_terminal=fault,
+            end_agent=fault,
+        )
+    )
+
+    listed, controlled, *others = _ask_every_terminal_method(ipc, tmp_path)
+
+    assert listed == {"unavailable": "Could not list the terminals", "terminals": []}
+    assert controlled == {"ok": False}
+    assert [other["error"] for other in others] == [
+        "The agent could not start",
+        "Could not open the terminal",
+        "Could not end the agent",
+    ]
+    assert len(caplog.records) == 5
+    assert "secret" not in caplog.text

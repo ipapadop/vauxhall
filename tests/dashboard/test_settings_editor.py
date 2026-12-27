@@ -22,6 +22,7 @@ from vauxhall.dashboard.settings_editor import (
     describe_settings,
     error_field,
 )
+from vauxhall.dashboard.terminal_links import Terminal
 
 pytestmark = pytest.mark.usefixtures("isolated_cwd")
 
@@ -257,6 +258,26 @@ def test_save_applies_agent_denylist_live(dashboard: DashboardApp) -> None:
             "agent_denylist": ["codex"],
         },
     )
+
+
+def test_a_denylist_change_updates_the_terminals(dashboard: DashboardApp) -> None:
+    """The agent's terminals leave the page, and return with it.
+
+    Args:
+        dashboard: Dashboard whose frontend is ready and MQTT is not started.
+    """
+    codex = Terminal("h1", "codex", "Codex", "/workspace", None)
+    claude = Terminal("h2", "claude", "Claude Code", "/workspace", None)
+    dashboard._post("terminals-found", [codex, claude])
+    dashboard.window.invoke.reset_mock()
+
+    dashboard.save_settings({"dashboard": {"agent_denylist": ["Codex"]}})
+    dashboard.save_settings({"dashboard": {"agent_denylist": []}})
+
+    sent = [sent.args for sent in dashboard.window.invoke.call_args_list]
+    assert [name for name, _ in sent] == ["settings-changed", "terminals-changed"] * 2
+    assert [terminal["handle"] for terminal in sent[1][1]] == ["h2"]
+    assert [terminal["handle"] for terminal in sent[3][1]] == ["h1", "h2"]
 
 
 def test_save_removing_the_last_denylist_entry_clears_the_file(

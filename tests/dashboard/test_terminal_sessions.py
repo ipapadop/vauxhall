@@ -11,6 +11,7 @@ import os
 import shlex
 import socket
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -1030,3 +1031,36 @@ def test_the_registry_defaults_to_that_of_diavlos_cli() -> None:
     terminals = Terminals(Posted(), LinkTable())
 
     assert terminals.registry_path() == default_registry()
+
+
+def test_the_worker_imports_what_an_attachment_needs(host: TerminalHost) -> None:
+    """The UI server's event loop must not wait for the import of diavlos.
+
+    Args:
+        host: The private terminal host, whose registry can't be read.
+    """
+    host.registry.parent.mkdir()
+    host.registry.write_text("malformed", encoding="utf-8")
+    code = """
+import queue, sys
+from pathlib import Path
+from vauxhall.dashboard.terminal_links import LinkTable
+from vauxhall.dashboard.terminals import Terminals
+
+posted = queue.SimpleQueue()
+terminals = Terminals(
+    lambda *event: posted.put(event), LinkTable(), registry=Path(sys.argv[1])
+)
+child = "vauxhall.dashboard.terminal_child"
+assert "diavlos" not in sys.modules and child not in sys.modules
+terminals.start()
+# Its outcome shows that the worker has started.
+terminals.end("h1")
+posted.get(timeout=15)
+assert "diavlos.cli" in sys.modules and child in sys.modules
+terminals.close(15)
+"""
+    try:
+        subprocess.run([sys.executable, "-c", code, str(host.registry)], check=True)
+    finally:
+        host.registry.unlink()

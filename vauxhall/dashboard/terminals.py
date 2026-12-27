@@ -263,7 +263,7 @@ class Terminals:
 
     def _work(self) -> None:
         """Run the queued jobs until ``close``. The worker thread's target."""
-        job: _Job | None = self._release_ended
+        job: _Job | None = _import_diavlos
         while job is not None:
             self._run(job)
             try:
@@ -416,6 +416,15 @@ class Terminals:
             if self._child is not None and not self._interrupted:
                 self._interrupted = True
                 self._child.send_signal(signal.SIGINT)
+
+
+def _import_diavlos() -> None:
+    """Import what every later job, and every attachment, needs.
+
+    Attachments run on the UI server's event loop, where the import would hold
+    up every other terminal.
+    """
+    import vauxhall.dashboard.terminal_child  # noqa: F401, PLC0415
 
 
 def _line(error: Exception) -> str:

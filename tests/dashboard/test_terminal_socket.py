@@ -10,6 +10,7 @@ thread and the server in its own, as in the dashboard.
 import asyncio
 import importlib.util
 import json
+import logging
 import os
 import re
 import subprocess
@@ -19,11 +20,13 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import MagicMock
 from urllib.parse import urlsplit
 
 import aiohttp
 import pytest
 
+from vauxhall.dashboard import terminal_socket
 from vauxhall.dashboard.terminal_socket import (
     INPUT_LIMIT,
     MAX_MESSAGE_BYTES,
@@ -148,6 +151,7 @@ class Client:
             ws: The socket.
         """
         self.ws = ws
+        self.token = ""
         self.output = b""
 
     async def _read(self) -> None:
@@ -267,10 +271,24 @@ class Relay:
         Yields:
             The client.
         """
-        token = self.socket.issue(HANDLE)
         async with self.connect() as client:
-            await client.ws.send_json({"token": token, "rows": rows, "cols": cols})
+            client.token = self.socket.issue(HANDLE)
+            await client.ws.send_json(
+                {"token": client.token, "rows": rows, "cols": cols}
+            )
             yield client
+
+    def control(self, client: Client, *, controlling: bool) -> bool:
+        """Change whether a client may type, as its page would.
+
+        Args:
+            client: An attached client.
+            controlling: Whether its input reaches the terminal.
+
+        Returns:
+            Whether the client still shows the terminal.
+        """
+        return self.socket.set_control(HANDLE, client.token, controlling=controlling)
 
 
 @pytest.fixture
@@ -522,9 +540,9 @@ def test_control_needs_an_attachment(relay: Relay) -> None:
     Args:
         relay: The running relay.
     """
-    relay.socket.issue(HANDLE)
+    token = relay.socket.issue(HANDLE)
 
-    assert relay.socket.set_control(HANDLE, controlling=True) is False
+    assert relay.socket.set_control(HANDLE, token, controlling=True) is False
 
 
 @needs_terminal
@@ -572,18 +590,18 @@ def test_input_needs_control_which_no_later_attachment_inherits(relay: Relay) ->
             # A resize is answered, so the input before it was handled.
             await client.ws.send_json({"rows": 30, "cols": 90})
             await client.report("resized")
-            assert relay.socket.set_control(HANDLE, controlling=True) is True
+            assert relay.control(client, controlling=True) is True
             await client.ws.send_bytes(b"[controlling]")
             await client.read_until(b"[controlling]")
-            assert relay.socket.set_control(HANDLE, controlling=False) is True
+            assert relay.control(client, controlling=False) is True
             await client.ws.send_bytes(b"[released]")
             await client.ws.send_json({"rows": 31, "cols": 91})
             await client.read_until(b" 31 91>")
-            assert relay.socket.set_control(HANDLE, controlling=True) is True
+            assert relay.control(client, controlling=True) is True
             await client.ws.send_bytes(b"[again]")
             first = await client.read_until(b"[again]")
         await eventually(
-            lambda: not relay.socket.set_control(HANDLE, controlling=True),
+            lambda: not relay.control(client, controlling=True),
             "the attachment to end",
         )
         async with relay.attach() as client:
@@ -591,7 +609,7 @@ def test_input_needs_control_which_no_later_attachment_inherits(relay: Relay) ->
             await client.ws.send_bytes(b"[inherited]")
             await client.ws.send_json({"rows": 30, "cols": 90})
             await client.report("resized")
-            assert relay.socket.set_control(HANDLE, controlling=True) is True
+            assert relay.control(client, controlling=True) is True
             await client.ws.send_bytes(b"[end]")
             return first, await client.read_until(b"[end]")
 
@@ -600,6 +618,44 @@ def test_input_needs_control_which_no_later_attachment_inherits(relay: Relay) ->
     assert b"[viewing]" not in first
     assert b"[released]" not in first
     assert b"[inherited]" not in second
+
+
+@needs_terminal
+@pytest.mark.parametrize("token", ["", "unknown", chr(0xD800)], ids=ascii)
+def test_control_needs_the_token_of_the_attachment(
+    relay: Relay, caplog: pytest.LogCaptureFixture, token: str
+) -> None:
+    """Another token changes nothing, and none is ever logged.
+
+    Args:
+        relay: The running relay.
+        caplog: Captures the log.
+        token: The wrong token.
+    """
+    caplog.set_level(logging.DEBUG)
+
+    async def attempt() -> tuple[str, bytes]:
+        """Ask for control with the wrong token, then with the right one.
+
+        Returns:
+            The right token and the output.
+        """
+        async with relay.attach() as client:
+            await client.report("ready")
+            unused = relay.socket.issue(HANDLE)
+            for wrong in (token, unused):
+                assert not relay.socket.set_control(HANDLE, wrong, controlling=True)
+            await client.ws.send_bytes(b"[wrong]")
+            await client.ws.send_json({"rows": 30, "cols": 90})
+            await client.report("resized")
+            assert relay.control(client, controlling=True) is True
+            await client.ws.send_bytes(b"[right]")
+            return client.token, await client.read_until(b"[right]")
+
+    right, output = asyncio.run(attempt())
+
+    assert b"[wrong]" not in output
+    assert right not in caplog.text
 
 
 @needs_terminal
@@ -697,7 +753,7 @@ def test_a_large_paste_arrives_whole_and_a_larger_one_closes(relay: Relay) -> No
         """
         async with relay.attach() as client:
             await client.report("ready")
-            relay.socket.set_control(HANDLE, controlling=True)
+            relay.control(client, controlling=True)
             await client.ws.send_bytes(paste)
             output = await client.read_until(b"}")
             await client.ws.send_bytes(paste + b"x")
@@ -735,7 +791,7 @@ def test_input_that_the_program_never_reads_is_bounded(
         """
         async with relay.attach() as client:
             pid = (await client.report("ready"))[0]
-            relay.socket.set_control(HANDLE, controlling=True)
+            relay.control(client, controlling=True)
             with suppress(ConnectionError):
                 for _ in range(INPUT_LIMIT // MAX_MESSAGE_BYTES + 2):
                     await client.ws.send_bytes(b"secret" * (MAX_MESSAGE_BYTES // 6))
@@ -766,11 +822,11 @@ def test_releasing_control_drops_input_still_waiting(relay: Relay) -> None:
         """
         async with relay.attach() as client:
             await client.report("ready")
-            relay.socket.set_control(HANDLE, controlling=True)
+            relay.control(client, controlling=True)
             await client.ws.send_bytes(b"x" * MAX_MESSAGE_BYTES)
             pending = relay.socket._attachments[HANDLE]._pending
             await eventually(lambda: len(pending) > 0, "input to wait")
-            relay.socket.set_control(HANDLE, controlling=False)
+            relay.control(client, controlling=False)
             return len(pending)
 
     assert asyncio.run(release()) == 0
@@ -844,16 +900,20 @@ def test_a_second_attachment_closes_the_first(relay: Relay) -> None:
         """
         async with relay.attach() as first:
             old = (await first.report("ready"))[0]
-            relay.socket.set_control(HANDLE, controlling=True)
+            assert relay.control(first, controlling=True) is True
             async with relay.attach() as second:
                 assert await first.close_code() == aiohttp.WSCloseCode.OK
                 await eventually(lambda: gone(old), "the first program to end")
                 await second.report("ready")
+                # A grant that the first page asked for comes too late.
+                assert relay.control(first, controlling=True) is False
                 await second.ws.send_bytes(b"[typed]")
                 await second.ws.send_json({"rows": 30, "cols": 90})
                 await second.report("resized")
                 # The end of the first didn't unregister the second.
-                assert relay.socket.set_control(HANDLE, controlling=True) is True
+                assert relay.control(second, controlling=True) is True
+                # Nor can the first page take control away.
+                assert relay.control(first, controlling=False) is False
                 await second.ws.send_bytes(b"[end]")
                 return await second.read_until(b"[end]")
 
@@ -907,11 +967,45 @@ def test_a_program_that_cannot_start_closes_the_socket(
             The close code.
         """
         async with relay.attach() as client:
-            return await client.close_code()
+            code = await client.close_code()
+            assert relay.control(client, controlling=True) is False
+            return code
 
     assert asyncio.run(fail()) == aiohttp.WSCloseCode.INTERNAL_ERROR
     assert "Could not open a terminal" in caplog.text
-    assert relay.socket.set_control(HANDLE, controlling=True) is False
+
+
+@needs_terminal
+def test_a_fault_in_the_relay_closes_with_an_error(
+    relay: Relay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The page can tell a fault from a normal end, and the program ends too.
+
+    Args:
+        relay: The running relay.
+        monkeypatch: Pytest monkeypatch fixture.
+        caplog: Captures the error.
+    """
+
+    async def fail() -> tuple[int, int | None]:
+        """Break the relay while attached.
+
+        Returns:
+            The program's process ID and the close code.
+        """
+        async with relay.attach() as client:
+            pid = (await client.report("ready"))[0]
+            monkeypatch.setattr(
+                terminal_socket, "_resize", MagicMock(side_effect=RuntimeError("fault"))
+            )
+            await client.ws.send_json({"rows": 30, "cols": 90})
+            return pid, await client.close_code()
+
+    pid, code = asyncio.run(fail())
+
+    assert code == aiohttp.WSCloseCode.INTERNAL_ERROR
+    assert gone(pid)
+    assert "A terminal's socket failed" in caplog.text
 
 
 async def flooded(relay: Relay) -> tuple[int, int]:
@@ -960,7 +1054,7 @@ def test_a_flood_blocks_the_program_but_not_input_or_closing(relay: Relay) -> No
                 for protocol in server.connections
                 if protocol.transport is not None
             ]
-            assert relay.socket.set_control(HANDLE, controlling=True) is True
+            assert relay.control(client, controlling=True) is True
             await client.ws.send_bytes(b"typed")
             typed = relay.root / "input"
             await eventually(
@@ -1079,7 +1173,7 @@ def test_shows_and_types_into_a_real_session(
                 lambda: host.tmux("list-clients", "-F", "#{client_width}") == "102",
                 "the resize",
             )
-            assert socket.set_control(handle, controlling=True) is True
+            assert socket.set_control(handle, token, controlling=True) is True
             await ws.send_bytes(b"typed text\r")
             await client.read_until(b"typed text")
         await eventually(lambda: host.tmux("list-clients") == "", "the detach")

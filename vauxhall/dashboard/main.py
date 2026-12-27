@@ -18,6 +18,7 @@ from vauxhall.dashboard import USER_CHROMIUM_FLAGS
 from vauxhall.dashboard.app import SHUTDOWN_CLOSE_SECONDS, UI_DIR, DashboardApp
 from vauxhall.dashboard.config import dashboard_settings as settings
 from vauxhall.dashboard.graphics import set_graphics_backend
+from vauxhall.dashboard.terminal_socket import TerminalSocket
 from vauxhall.dashboard.ui_server import UIServer
 
 logger = get_logger(__name__)
@@ -105,7 +106,26 @@ def _lock_dashboard(path: Path) -> QLockFile:
     return lock
 
 
-def _serve_ui(port: int) -> UIServer:
+def _attach_command(handle: str) -> list[str]:
+    """Return the command that attaches its terminal to a launched session.
+
+    It needs diavlos, which the ``Terminals`` worker imports before the page
+    learns of any handle.
+
+    Args:
+        handle: The session's handle.
+
+    Returns:
+        The command.
+    """
+    from diavlos.cli import default_registry  # noqa: PLC0415
+
+    from vauxhall.dashboard.terminal_child import attach_argv  # noqa: PLC0415
+
+    return attach_argv(default_registry(), handle)
+
+
+def _serve_ui(port: int, terminal: TerminalSocket | None = None) -> UIServer:
     """Serve the UI on ``port``, refusing to run when the port is taken.
 
     Loading the page from a port another program holds would hand that
@@ -113,6 +133,7 @@ def _serve_ui(port: int) -> UIServer:
 
     Args:
         port: The configured UI port.
+        terminal: Serves agent terminals, if given.
 
     Returns:
         The running server.
@@ -121,7 +142,7 @@ def _serve_ui(port: int) -> UIServer:
         SystemExit: The port can't be bound.
     """
     try:
-        server = UIServer(UI_DIR, port)
+        server = UIServer(UI_DIR, port, terminal)
     except OSError as error:
         logger.exception(
             "Could not serve the dashboard UI on 127.0.0.1:%s; another program "
@@ -144,9 +165,16 @@ def main() -> None:
 
     app = Pyloid(app_name="Vauxhall Dashboard")
     try:
-        ui_server = _serve_ui(settings.dashboard.port)
+        # Served also where terminals are unavailable: without a token, which
+        # only a listed terminal gets, it refuses every page.
+        terminal_socket = TerminalSocket(_attach_command)
+        ui_server = _serve_ui(settings.dashboard.port, terminal_socket)
         try:
-            DashboardApp(app).run(ui_server.url)
+            DashboardApp(
+                app,
+                terminal_socket=terminal_socket,
+                style_nonce=ui_server.style_nonce,
+            ).run(ui_server.url)
         finally:
             ui_server.close(SHUTDOWN_CLOSE_SECONDS)
     finally:

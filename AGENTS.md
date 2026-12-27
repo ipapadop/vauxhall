@@ -907,8 +907,12 @@ the release files.
 
 ### Repository settings
 
-Two settings protect published releases. They are configured on GitHub, not
-in the repository:
+These settings are configured on GitHub, not in the repository. The ruleset for
+`main` should require the checks `ci-passed`, `lint`, `secrets`, and
+`dependency-review`. `ci-passed` stands for every job of the CI workflow, so a
+new job there must be added to its `needs`.
+
+Two more settings protect published releases:
 
 - **Immutable releases** (*Settings → General → Releases*). Once a release is
   published, its files and tag can't be changed. The workflow attaches every

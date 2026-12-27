@@ -11,11 +11,10 @@ import { createFleet } from '../../../vauxhall/dashboard/ui/js/fleet.js';
 import { agentKey, agents, clearAgents, isPlaceholder, snapshotAgents } from '../../../vauxhall/dashboard/ui/js/state.js';
 import { createTerminals } from '../../../vauxhall/dashboard/ui/js/terminals.js';
 
-import { bootDashboard } from './helpers.js';
+import { bootDashboard, PLACEHOLDER_KEY as PLACEHOLDER } from './helpers.js';
 
 const CARD = { agent: 'Claude Code', session_id: 's1' };
 const KEY = agentKey(CARD);
-const PLACEHOLDER = agentKey({ agent: 'Claude Code', session_id: 'terminal:h1' });
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
@@ -134,6 +133,23 @@ test('placeholders are told apart by a short part of the handle, without the car
     assert.equal(grid.children[0].querySelector('.agent-session').textContent, 'No session yet · terminal 3f2a91c0');
     assert.ok(!grid.innerHTML.includes('terminal:'));
     assert.ok(!grid.innerHTML.includes(handles[0]));
+});
+
+test('no telemetry can write to a placeholder', (t) => {
+    const { fleet, terminals } = setup(t);
+    terminals.apply([terminal()]);
+
+    const forged = event('terminal:h1');
+    fleet.apply(forged, 10);
+    fleet.restore([event('terminal:h1')], 10);
+    terminals.apply();
+
+    assert.deepEqual(Object.keys(agents).sort(), [agentKey(forged), PLACEHOLDER].sort());
+    assert.equal(agents[PLACEHOLDER].querySelector('.log-area').textContent, 'No telemetry yet');
+    assert.equal(agents[PLACEHOLDER].history.length, 0);
+    assert.equal(terminals.keyFor('h1'), PLACEHOLDER);
+    // An agent key is a JSON array, whatever the event says.
+    assert.throws(() => JSON.parse(PLACEHOLDER));
 });
 
 test('a placeholder shows names and paths as text', (t) => {
@@ -315,6 +331,35 @@ test('a placeholder opens the pane on Terminal, and a linked card on Timeline', 
     assert.equal(page.byId('modal-tabs').hidden, false);
     page.byId('modal-terminal-tab').click();
     assert.equal(page.tab(), 'Terminal');
+});
+
+test('the terminal tab names the launched agent, not what the card\'s telemetry says', async (t) => {
+    const handle = '3f2a91c0-1111-4111-8111-111111111111';
+    const page = await boot(t, [terminal({ handle, card: ['Claude Code', 's1'] })]);
+    page.listeners['agent-update'](event('s1', { workspace: '/somewhere/else' }));
+
+    agents[KEY].querySelector('.terminal-btn').click();
+
+    assert.equal(page.meta(), '/somewhere/else · session s1');
+    assert.equal(page.byId('terminal-take-control').hidden, false);
+    assert.equal(page.byId('terminal-identity').textContent, 'Claude Code, launched in /home/user/project (terminal 3f2a91c0)');
+});
+
+test('an event with a local environment corrects a restored card\'s guess, also when saved', async (t) => {
+    const saves = [];
+    const page = await boot(t, [LINKED], {
+        get_saved_cards: async () => JSON.stringify([{ ...event('s1', { workspace: '/srv' }), env: 'remote', last_seen: Date.now() }]),
+        save_cards: async (json) => saves.push(JSON.parse(json)),
+    });
+    const badge = agents[KEY].querySelector('.env-badge');
+    assert.equal(badge.textContent, 'remote');
+
+    page.listeners['agent-update'](event('s1', { workspace: '/srv', env: 'local' }));
+    page.window.dispatchEvent(new page.window.Event('pagehide'));
+
+    assert.equal(badge.textContent, 'local');
+    assert.ok(badge.classList.contains('env-local'));
+    assert.deepEqual(saves.at(-1).map((card) => card.env), ['local']);
 });
 
 test('a card without a terminal shows no tabs', async (t) => {

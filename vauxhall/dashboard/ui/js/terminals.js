@@ -20,10 +20,20 @@ const linkedKey = ({ card }) => (card ? agentKey({ agent: card[0], session_id: c
 
 /**
  * Returns the key of the card that stands in for a terminal's missing one.
+ * No telemetry has it, because `agentKey` returns a JSON array.
  * @param {object} terminal - The terminal, as the backend lists it.
  * @returns {string} The key.
  */
-const placeholderKey = ({ name, handle }) => agentKey({ agent: name, session_id: `terminal:${handle}` });
+const placeholderKey = ({ handle }) => `terminal:${handle}`;
+
+/**
+ * Names the agent that Vauxhall launched in a terminal. Show this where the
+ * user acts on the terminal, not what its card says: anyone who can publish to
+ * the broker can link a terminal to a card of their choice.
+ * @param {object} terminal - The terminal, as the backend lists it.
+ * @returns {string} The agent, its directory, and the start of the handle.
+ */
+export const describeTerminal = ({ name, workspace, handle }) => `${name}, launched in ${workspace} (terminal ${handle.slice(0, 8)})`;
 
 /**
  * Keeps one card on the grid for each launched terminal: the linked card, or
@@ -69,6 +79,13 @@ export function createTerminals(fleet, { openTerminal }) {
          * @returns {string | undefined} The terminal's handle.
          */
         handleFor: (key) => terminals.find((terminal) => keyOf(terminal) === key)?.handle,
+
+        /**
+         * Returns a terminal as the backend lists it.
+         * @param {string} [handle] - The terminal's handle.
+         * @returns {object | undefined} The terminal.
+         */
+        get: (handle) => terminals.find((terminal) => terminal.handle === handle),
 
         /**
          * Returns the card that stands for a terminal.

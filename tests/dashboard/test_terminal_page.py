@@ -42,6 +42,7 @@ PAGE = r"""
             control_terminal: async () => '{"ok": true}',
         },
         WebSocketClass: FakeSocket,
+        describe: () => 'an agent',
         announce() {},
     });
 

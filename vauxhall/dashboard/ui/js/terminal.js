@@ -96,13 +96,15 @@ function openStyled(terminal, parent, nonce) {
  * @param {() => Promise<{Terminal: Function, FitAddon: Function}>} [options.loadXterm] -
  *   Loads xterm.js on first use.
  * @param {typeof WebSocket} [options.WebSocketClass] - Opens the socket.
+ * @param {(handle: string) => string} options.describe - Names the agent that
+ *   was launched in a terminal.
  * @param {(text: string) => void} options.announce - Shows the terminal's
  *   state in a live region.
  * @param {() => void} [options.onTimeline] - Called when the pane returns
  *   from the terminal to the timeline.
  * @returns {object} The tab's operations.
  */
-export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass = globalThis.WebSocket, announce, onTimeline }) {
+export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass = globalThis.WebSocket, describe, announce, onTimeline }) {
     const byId = (id) => document.getElementById(id);
     const tabs = byId('modal-tabs');
     const timelineTab = byId('modal-timeline-tab');
@@ -303,6 +305,7 @@ export function createTerminalTab({ ipc, loadXterm = importXterm, WebSocketClass
 
     const showTerminal = (handle) => {
         shown = handle;
+        byId('terminal-identity').textContent = describe(handle);
         attach();
         render();
     };

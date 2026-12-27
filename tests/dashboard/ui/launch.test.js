@@ -299,8 +299,8 @@ test('when terminals are unavailable, the dialog says why without the picker', a
     assert.equal($('launch-run').disabled, false);
 });
 
-const FIRST = { handle: 'h1', agent: 'Codex', workspace: '/w/<b>x</b>', opener: 'menu' };
-const SECOND = { handle: 'h2', agent: 'Gemini', workspace: '/other', opener: 'other menu' };
+const FIRST = { handle: 'h1', agent: 'codex', name: 'Codex', workspace: '/w/<b>x</b>', card: null };
+const SECOND = { handle: 'h2', agent: 'gemini', name: 'Gemini', workspace: '/other', card: null };
 
 /**
  * Wires the End agent dialog and opens it.
@@ -319,7 +319,7 @@ function openEnd(t, replies = {}) {
         isListed: (handle) => listed.has(handle),
         notify: (text) => notices.push(text),
     });
-    end.open(FIRST);
+    end.open(FIRST, 'menu');
     return { ...page, end, listed, restored, notices };
 }
 
@@ -330,7 +330,7 @@ test('End agent… asks first', async (t) => {
     const { called, click, isOpen, restored, $ } = openEnd(t);
 
     assert.ok(isOpen('end-dialog'));
-    assert.equal($('end-message').textContent, 'End Codex in /w/<b>x</b>? This stops the agent and closes its terminal.');
+    assert.equal($('end-message').textContent, 'End Codex, launched in /w/<b>x</b> (terminal h1)? This stops the agent and closes its terminal.');
     assert.equal($('end-cancel').textContent, 'Cancel');
     await click('end-cancel');
     assert.equal(isOpen('end-dialog'), false);
@@ -383,7 +383,7 @@ test('a failed end shows its error and can be tried again', async (t) => {
     assert.equal($('end-error').textContent, 'Could not end the agent');
     assert.equal(errors.mock.callCount(), 1);
 
-    end.open(SECOND);
+    end.open(SECOND, 'other menu');
     assert.equal($('end-error').textContent, '');
 });
 
@@ -393,7 +393,7 @@ test('an end goes on after its dialog closes, and a second one stays blocked', a
     await click('end-cancel');
     assert.equal(isOpen('end-dialog'), false);
 
-    end.open(FIRST);
+    end.open(FIRST, 'menu');
     assert.equal($('end-outcome').textContent, 'Ending Codex…');
     assert.equal($('end-run').disabled, true);
     await click('end-run');
@@ -403,7 +403,7 @@ test('an end goes on after its dialog closes, and a second one stays blocked', a
     end.onDone(ended('h1'));
     assert.equal(isOpen('end-dialog'), false);
     assert.deepEqual(notices, []);
-    end.open(FIRST);
+    end.open(FIRST, 'menu');
     assert.equal($('end-run').disabled, false);
 });
 
@@ -415,7 +415,7 @@ test('an end that fails after its dialog closed opens it again with the error', 
     end.onDone(failed('h1'));
 
     assert.ok(isOpen('end-dialog'));
-    assert.match($('end-message').textContent, /^End Codex in/);
+    assert.match($('end-message').textContent, /^End Codex, /);
     assert.equal($('end-error').textContent, 'The registry is locked');
     assert.equal($('end-run').disabled, false);
     assert.deepEqual(notices, []);
@@ -445,22 +445,22 @@ test('an end that fails while another dialog is open is reported in the status l
     end.onDone(failed('h1'));
 
     assert.equal(isOpen('end-dialog'), false);
-    assert.deepEqual(notices, ['Could not end Codex in /w/<b>x</b>: The registry is locked']);
+    assert.deepEqual(notices, ['Could not end Codex, launched in /w/<b>x</b> (terminal h1): The registry is locked']);
 });
 
 test('ends of two agents keep their outcomes apart', async (t) => {
     const { end, called, click, isOpen, notices, $ } = openEnd(t);
     await click('end-run');
     await click('end-cancel');
-    end.open(SECOND);
+    end.open(SECOND, 'other menu');
     assert.equal($('end-run').disabled, false);
     assert.equal($('end-outcome').textContent, '');
     await click('end-run');
     assert.deepEqual(called('end_agent'), [['h1'], ['h2']]);
 
     end.onDone(failed('h1'));
-    assert.deepEqual(notices, ['Could not end Codex in /w/<b>x</b>: The registry is locked']);
-    assert.match($('end-message').textContent, /^End Gemini in/);
+    assert.deepEqual(notices, ['Could not end Codex, launched in /w/<b>x</b> (terminal h1): The registry is locked']);
+    assert.match($('end-message').textContent, /^End Gemini, /);
     assert.equal($('end-error').textContent, '');
     assert.equal($('end-outcome').textContent, 'Ending Gemini…');
 
@@ -502,6 +502,19 @@ test('the menu offers End agent… only on cards with a terminal', async (t) => 
     assert.equal($('card-menu-end').hidden, false);
     listeners['terminals-changed']([]);
     assert.equal($('card-menu-end').hidden, true);
+});
+
+test('the End agent dialog names the launched agent, not what the card\'s telemetry says', async (t) => {
+    const handle = '3f2a91c0-1111-4111-8111-111111111111';
+    const { ended, listeners, click, openMenu, $ } = await bootTerminals(t, [{ ...LINKED, handle }]);
+    listeners['agent-update']({ ...LINKED_EVENT, workspace: '/somewhere/else' });
+
+    openMenu(LINKED_KEY);
+    await click('card-menu-end');
+
+    assert.equal($('end-message').textContent, 'End Claude Code, launched in /w (terminal 3f2a91c0)? This stops the agent and closes its terminal.');
+    await click('end-run');
+    assert.deepEqual(ended, [handle]);
 });
 
 test('the End agent dialog closes when its agent exits by itself', async (t) => {

@@ -11,6 +11,7 @@
 import { closeDialog, holdWhileRunning, isAnyDialogOpen, isOpen, openDialog } from './dialog.js';
 import { element } from './dom.js';
 import { request } from './ipc.js';
+import { describeTerminal } from './terminals.js';
 
 /**
  * Finds a dialog's elements.
@@ -176,21 +177,21 @@ export function initEnd(ipc, { restoreFocus, isListed, notify }) {
     if (!ipc?.end_agent || !parts) return null;
     const { dialog, message, error, outcome, cancel, run } = parts;
 
-    // The agent asked about: its handle, name, workspace, and opener.
+    // The terminal asked about, with the control to focus again as `opener`.
     let target = null;
-    // The agents being ended, by handle.
+    // The terminals whose agents are being ended, by handle.
     const running = new Map();
 
     const refresh = () => {
         const isRunning = running.has(target.handle);
         run.disabled = isRunning;
         cancel.textContent = isRunning ? 'Close' : 'Cancel';
-        outcome.textContent = isRunning ? `Ending ${target.agent}…` : '';
+        outcome.textContent = isRunning ? `Ending ${target.name}…` : '';
     };
 
     const show = (agent, failure = '') => {
         target = agent;
-        message.textContent = `End ${agent.agent} in ${agent.workspace}? This stops the agent and closes its terminal.`;
+        message.textContent = `End ${describeTerminal(agent)}? This stops the agent and closes its terminal.`;
         error.textContent = '';
         refresh();
         openDialog(dialog);
@@ -210,7 +211,7 @@ export function initEnd(ipc, { restoreFocus, isListed, notify }) {
         if (isShown) closeDialog(dialog);
         if (failure === null) return;
         if (!listed || isAnyDialogOpen()) {
-            notify(`Could not end ${agent.agent} in ${agent.workspace}: ${failure}`);
+            notify(`Could not end ${describeTerminal(agent)}: ${failure}`);
             return;
         }
         // The user has moved on, so focus returns to where it is now.
@@ -240,10 +241,10 @@ export function initEnd(ipc, { restoreFocus, isListed, notify }) {
     return {
         /**
          * Asks whether to end an agent, or shows that it is being ended.
-         * @param {{handle: string, agent: string, workspace: string, opener: HTMLElement}} agent -
-         *   The agent, and the control to focus again.
+         * @param {object} terminal - The agent's terminal, as the backend lists it.
+         * @param {HTMLElement} opener - The control to focus again.
          */
-        open: (agent) => show(agent),
+        open: (terminal, opener) => show({ ...terminal, opener }),
         onDone: ({ ok, handle, error: failure }) => {
             const agent = running.get(handle);
             if (agent) finish(agent, ok ? null : failure);

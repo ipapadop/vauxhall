@@ -24,6 +24,7 @@ export const TERMINAL_TABS = `
 /** The activity pane's terminal, as in index.html. */
 export const TERMINAL_PANEL = `
     <div id="modal-terminal-panel" role="tabpanel" hidden>
+        <p id="terminal-identity"></p>
         <div id="terminal-controls">
             <span id="terminal-status" role="status"></span>
             <button type="button" id="terminal-take-control">Take control</button>
@@ -193,7 +194,7 @@ export const TERMINAL = { handle: 'h1', agent: 'claude', name: 'Claude Code', wo
 export const LINKED = { ...TERMINAL, card: ['Claude Code', 's1'] };
 export const LINKED_EVENT = { schema_version: 1, agent: 'Claude Code', workspace: '/w/sub', session_id: 's1', state: 'Acting', details: {} };
 export const LINKED_KEY = agentKey(LINKED_EVENT);
-export const PLACEHOLDER_KEY = agentKey({ agent: 'Claude Code', session_id: 'terminal:h1' });
+export const PLACEHOLDER_KEY = 'terminal:h1';
 
 /**
  * Follows focus, which linkedom doesn't.

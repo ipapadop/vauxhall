@@ -88,9 +88,10 @@
                 </div>
             </div>
             <div id="modal-terminal-panel" class="modal-panel" role="tabpanel" aria-labelledby="modal-terminal-tab" hidden>
+                <p id="terminal-identity" class="terminal-identity"></p>
                 <div id="terminal-controls" class="terminal-controls" role="group" aria-label="Terminal controls">
                     <span id="terminal-status" class="terminal-status" role="status" aria-live="polite"></span>
-                    <button type="button" id="terminal-take-control" class="secondary-btn">Take control</button>
+                    <button type="button" id="terminal-take-control" class="secondary-btn" aria-describedby="terminal-identity">Take control</button>
                     <button type="button" id="terminal-release-control" class="secondary-btn" hidden>Release control</button>
                     <button type="button" id="terminal-release-keyboard" class="secondary-btn" title="Leave the terminal (Ctrl+Shift+F6)" aria-keyshortcuts="Control+Shift+F6" hidden>Release keyboard</button>
                     <button type="button" id="terminal-reconnect" class="secondary-btn" hidden>Reconnect</button>

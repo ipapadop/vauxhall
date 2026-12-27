@@ -143,6 +143,7 @@ function setup(t, { ipc = {}, loadXterm } = {}) {
             FitAddon: FakeFitAddon,
         })),
         WebSocketClass: FakeSocket,
+        describe: (handle) => `agent of ${handle}`,
         announce: (text) => {
             said.push(text);
             document.getElementById('terminal-status').textContent = text;
@@ -229,6 +230,20 @@ test('a terminal shows the tabs, on the timeline until its tab is chosen', async
     assert.equal(page.byId('modal-terminal-tab').getAttribute('tabindex'), '0');
     assert.equal(page.byId('modal-timeline-panel').hidden, true);
     assert.equal(page.byId('modal-filters').hidden, true);
+});
+
+test('the agent is named before control can be taken, and stays named after it exits', async (t) => {
+    const page = setup(t);
+    page.tab.retarget('h1');
+
+    page.byId('modal-terminal-tab').click();
+    assert.equal(page.byId('terminal-identity').textContent, 'agent of h1');
+    assert.equal(page.byId('terminal-take-control').disabled, true);
+    page.tab.retarget(null);
+    assert.equal(page.byId('terminal-identity').textContent, 'agent of h1');
+
+    page.tab.show('h2');
+    assert.equal(page.byId('terminal-identity').textContent, 'agent of h2');
 });
 
 test('arrow keys, Home, and End move between the tabs', (t) => {

@@ -21,7 +21,7 @@ import { initEnd, initLaunch } from './js/launch.js';
 import { initSettings } from './js/settings.js';
 import { createStatusLine } from './js/status.js';
 import { createTerminalTab } from './js/terminal.js';
-import { createTerminals } from './js/terminals.js';
+import { createTerminals, describeTerminal } from './js/terminals.js';
 import { cacheTheme, cachedTheme, createDebounce, createPreferenceSaver, isTheme, restorePreferences } from './js/preferences.js';
 
 /**
@@ -106,6 +106,7 @@ async function init() {
     };
     const terminalTab = createTerminalTab({
         ipc: window.ipc?.DashboardIPC,
+        describe: (handle) => describeTerminal(terminals.get(handle)),
         announce: (text) => {
             document.getElementById('terminal-status').textContent = text;
         },
@@ -146,11 +147,10 @@ async function init() {
     const menuEnd = document.getElementById('card-menu-end');
     menuEnd?.addEventListener('click', () => {
         const { key, opener } = menuTarget;
-        const handle = terminals.handleFor(key);
-        if (!handle) return;
-        const { agent, workspace } = cardIdentity(agents[key]);
+        const terminal = terminals.get(terminals.handleFor(key));
+        if (!terminal) return;
         closeMenu();
-        end?.open({ handle, agent, workspace, opener });
+        end?.open(terminal, opener);
     });
     // Offers what the menu's card allows; its terminal can come and go.
     const refreshMenu = () => {

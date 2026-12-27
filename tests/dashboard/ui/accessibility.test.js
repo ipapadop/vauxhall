@@ -168,6 +168,11 @@ test('the pane\'s tabs label their panels, and the terminal\'s controls are name
         assert.ok(button.textContent.trim());
     }
     assert.equal(document.getElementById('terminal-status').getAttribute('role'), 'status');
+    // Which agent the keys go to is read before them, and again with the button.
+    const identity = document.getElementById('terminal-identity');
+    assert.equal(identity.nextElementSibling, controls);
+    assert.ok(!identity.hasAttribute('hidden') && !identity.hasAttribute('aria-hidden'));
+    assert.equal(document.getElementById('terminal-take-control').getAttribute('aria-describedby'), identity.id);
 });
 
 /**
@@ -465,7 +470,7 @@ test('the End agent dialog starts on Cancel, and Escape returns focus to the men
     page.openMenu(LINKED_KEY);
     await page.click('card-menu-end');
     assert.equal(page.isOpen('card-menu-modal'), false);
-    assert.equal(page.$('end-message').textContent, 'End Claude Code in /w/sub? This stops the agent and closes its terminal.');
+    assert.equal(page.$('end-message').textContent, 'End Claude Code, launched in /w (terminal h1)? This stops the agent and closes its terminal.');
     assert.equal(page.focused().id, 'end-cancel');
 
     page.escape('end-dialog');

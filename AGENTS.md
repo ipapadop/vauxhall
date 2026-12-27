@@ -57,7 +57,8 @@ flowchart LR
 Both sides share `vauxhall.core`, so hooks and the dashboard validate the same
 schema and read configuration the same way.
 
-The dashboard only monitors: nothing flows from it back to the agents.
+Monitoring is one-way. Keystrokes and launches flow back only through diavlos,
+and only to sessions Vauxhall launched.
 
 ## Information Flow
 
@@ -96,6 +97,10 @@ sequenceDiagram
    characters becomes `<source>-sha256:<hex>`. Without a session ID the event
    is skipped. A workspace over 4,096 characters becomes
    `<24 chars>…<48 chars> [sha256:<16 hex>]` (`identity.publishable_workspace`).
+   When `VAUXHALL_TUNNEL_SESSION` holds a valid handle, as in an agent launched
+   from the dashboard, `publish_telemetry` adds it to every event as
+   `tunnel_session` (`identity.terminal_handle`), except to an event that
+   already has 16 `details` entries.
    `publish_telemetry` cuts each `details` string over 4,096
    characters to fit, so the event isn't rejected; Gemini's `args`, which can
    hold file contents, is left out instead.
@@ -111,7 +116,8 @@ sequenceDiagram
 5. **The subscriber filters it.** `DashboardSubscriber` drops messages larger
    than `max_payload_bytes`, then those that fail JSON decoding or validation,
    and logs each drop without payload values.
-6. **The backend dispatches it.** `DashboardApp` forwards the event to the
+6. **The backend dispatches it.** `DashboardApp` links the card to its
+   launched terminal, removes `tunnel_session`, and forwards the event to the
    window. Until the frontend signals readiness, events are queued, keeping the
    newest `pending_update_limit` of them; the queue is drained in order when the
    frontend becomes ready.
@@ -123,9 +129,11 @@ sequenceDiagram
 
 Information also flows the other way, from the UI to the backend over
 `DashboardIPC`: reading settings and view state, saving them, copying a
-workspace path, and picking a directory, detecting its agents, and installing
-their hooks. Saved settings that change the broker restart the subscriber,
-and the backend pushes the new stale threshold and card limit back to the UI.
+workspace path, picking a directory, detecting its agents, and installing
+their hooks, and launching, controlling, and ending agents. A terminal's bytes
+don't use the bridge: they pass through a WebSocket on the UI server. Saved
+settings that change the broker restart the subscriber, and the backend pushes
+the new stale threshold and card limit back to the UI.
 
 ## Project Structure
 
@@ -135,8 +143,15 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   (instance lock, Chromium flags, UI server); `app.py` holds `DashboardApp`,
   the window and its events. The UI's `app.js` wires the page to modules in
   `ui/js/`: `fleet.js` adds, updates, and removes cards, `card.js` renders
-  one, `grid.js` filters, sorts, and summarizes them, and `history.js` draws
-  the activity pane.
+  one, `grid.js` filters, sorts, and summarizes them, `history.js` draws
+  the activity pane, and `status.js` runs the status line.
+  - Terminals, backend: `terminals.py` launches, lists, and ends sessions on a
+    worker thread; `terminal_child.py` is the child process that creates and
+    attaches to them; `terminal_links.py` holds the rules that link cards to
+    them; `terminal_socket.py` relays one to the page.
+  - Terminals, UI: `launch.js` runs the **New agent…** and **End agent…**
+    dialogs, `terminals.js` matches terminals to cards, and `terminal.js` runs
+    the pane's **Terminal** tab with xterm.js, from `ui/vendor/`.
 - `vauxhall/hooks/`: The telemetry client, the Claude Code, Codex, and Gemini
   CLI hooks, and their installer. Each agent's `telemetry_hook.py` maps its
   events to handlers, most of them shared from `events.py`; `scratch.py`
@@ -155,11 +170,17 @@ and the backend pushes the new stale threshold and card limit back to the UI.
 
 - **Header**: Controls are grouped by what they act on, following the GNOME
   header bar and Fluent command bar guidance. App-level actions trail the
-  title (`.app-actions`): **Install Hooks…** as the primary button, then the
-  theme toggle and ⚙️ Settings. The view bar below (`.view-bar`) holds search,
+  title (`.app-actions`): **Install Hooks…** as the primary button, then
+  **New agent…**, the theme toggle, and ⚙️ Settings. The view bar below (`.view-bar`) holds search,
   sort, and the two checkboxes, with **Clear Stale** and the red-outlined
   **Clear Dashboard** pushed to its end. Both rows wrap on narrow windows.
   `accessibility.test.js` pins the grouping and order.
+- **Status line**: The line under the title shows the connection status, then
+  any notice, such as a directory picker's error or an end that failed behind
+  another dialog. `status.js` owns it, so use its `notify`, not the element. A
+  notice goes after 30 seconds. An open dialog hides the line from screen
+  readers, so a notice made meanwhile stays, and is announced again once no
+  dialog is open.
 - **Cards**: A card is identified by `agent` and `session_id` (`state.agentKey`),
   so separate sessions get separate cards. `workspace` is the agent's current
   directory, which can change during a session, so it is not part of the
@@ -246,7 +267,45 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   region, cleared first so a repeat is announced, and only while the pane
   still shows the card and workspace that were copied. Telemetry is never inserted into HTML markup or
   shell commands.
-- **Agent menu**: A card's ⋮ button opens a `<dialog>` with two actions.
+- **New agent**: **New agent…** opens the directory picker, shared with
+  **Install Hooks…**, then `launch-dialog` with one radio button per agent. The
+  first agent with hooks is selected, or else the first detected one, or the
+  first. An agent without hooks is labeled
+  `no hooks: no activity will be shown` and can be started. Where terminals are
+  unavailable the button skips the picker, and the dialog gives the reason with
+  **Start** disabled, because a disabled button can't explain itself to
+  keyboard users. While a launch runs, the dialog locks like the install
+  dialog (`dialog.holdWhileRunning`). A failure shows in the dialog; success
+  opens the pane on the new terminal. A denylisted agent isn't launched, since
+  it would have no card.
+- **Placeholder cards**: An agent can ask to trust its directory before any
+  hook runs. A launched terminal whose card isn't on the grid therefore gets a
+  card that says `No telemetry yet` and the start of its handle
+  (`card.createPlaceholder`). It opens the terminal, and its first telemetry
+  replaces it. The fleet total counts it, but it is never stale, evicted,
+  counted toward `max_active_agents`, or saved, and its menu lacks
+  **Hide until next event**, because no event would bring it back.
+- **Terminal tab**: A card linked to a launched terminal has a `>_` button,
+  and its pane has **Timeline** and **Terminal** tabs. Only a terminal on show
+  is attached: leaving the tab, closing the pane, or hiding the window
+  detaches, and never ends the agent. Attaching resizes the agent's tmux
+  window to the tab, and later resizes follow. Each attachment starts
+  view-only: no key is sent, so Escape closes the pane. **Take control** sends
+  keys, including Escape and Tab, to the agent. **Release keyboard** or
+  Ctrl+Shift+F6 leaves the terminal, and **Release control** returns to
+  viewing. When the attachment ends, as with tmux's detach key, the tab says
+  `The terminal has closed` and offers **Reconnect**; once the terminal leaves
+  the list it says `The agent has exited`, until the user leaves the tab.
+  `/clear` keeps the tab open on the next session's card. xterm.js's screen
+  reader mode is off, so output isn't exposed to screen readers.
+- **End agent**: A card with a terminal has **End agent…** in its ⋮ menu. It
+  asks first, in `end-dialog` with focus on **Cancel**. The dialog can be
+  closed while the end runs, because the wait for the registry lock has no
+  limit. A later failure opens it again, or goes to the status line if another
+  dialog is open or the terminal has left the list. An agent that exits by
+  itself closes the question.
+- **Agent menu**: A card's ⋮ button opens a `<dialog>` with two actions, and
+  **End agent…** on a card with a terminal.
   **Hide until next event** sets `display: none` on that card (tracked
   through `dataset.hidden`, not removed from `agents` state or the DOM); the
   card reappears, unhidden, the next time its identity's telemetry arrives. A
@@ -296,9 +355,10 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   form control; no `div` or `span` carries a click handler as its only way in.
   The card's workspace path and its ⋮ menu icon are buttons, and the card's
   own click-to-open handler sits on top of the workspace button rather than
-  replacing it. The activity, agent menu, install, and settings modals are `<dialog>` elements opened with `showModal()`, so the
+  replacing it. The activity, agent menu, install, New agent, End agent, and settings modals are `<dialog>` elements opened with `showModal()`, so the
   browser contains focus and Escape closes them (the install dialog
-  ignores it while an install runs); closing returns focus to the
+  ignores it while an install runs, and the New agent dialog while an agent
+  starts); closing returns focus to the
   control that opened it, or to the agent grid when that control's card was
   evicted, hidden, or filtered out meanwhile, since a hidden control can't
   take focus. Each card is a `group` named by agent and session, and its
@@ -444,6 +504,55 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   can call the bridge. Shutdown terminates a running install, killing it
   after `SHUTDOWN_CLOSE_SECONDS`; the next install recovers its venv.
   `hook_install` imports no Pyloid, so its tests run on Python 3.14.
+- **Terminals**: `terminals.Terminals` runs every request on one daemon
+  thread, because the diavlos registry lock and child processes can block; the
+  UI thread only queues work. After each request, and every 5 idle seconds, it
+  reads the registry without the lock and posts `terminals-found`, before the
+  request's `launch-done` or `end-done`, so the page knows the handle it is
+  told to open. The registry, shared with `diavlos-cli`, is the only store:
+  origin and link are in the record's `user_data.vauxhall` (`agent`, `card`,
+  and `place`). `place` is the host name and `TMUX_TMPDIR`; a record of another
+  place is left alone, because its session would look ended from here. When
+  idle, the worker releases launched sessions that ended and retries ends that
+  failed. diavlos reports a session as ended when the tmux socket can't be
+  reached, so the record then goes while the agent keeps running.
+  `terminals.py` imports `terminal_child` and diavlos only inside functions, so
+  the dashboard starts without them; `unavailable_reason` checks for Linux,
+  tmux, and diavlos.
+- **Terminal child**: `terminal_child` runs as its own process, because the
+  dashboard is a multithreaded Qt process. `child_environment` drops
+  `VAUXHALL_*`, which can hold the MQTT password, Pyloid's Qt variables,
+  `TMUX`, and `TMUX_PANE`: a new tmux server keeps its creator's environment.
+  `create` types `env VAUXHALL_TUNNEL_SESSION=<handle> sh -c 'exec <program>' &&
+  exit` into the user's shell, so a failed start stays readable. A creation
+  that takes over 60 seconds gets one SIGINT, which rolls it back, and SIGKILL
+  only 20 seconds later, because a kill can leave a session behind.
+- **Terminal links**: `LinkTable`, used only on the UI thread, links a terminal
+  to the first card that reports its handle and its agent. The link moves only
+  after that card's session ends with `clear` or `resume`, since an agent
+  started by the launched one inherits the handle. A `/clear` that the
+  dashboard doesn't see leaves the terminal on the older card, as does a new
+  Codex conversation, because Codex reports no such reason. `observe` also
+  removes `tunnel_session` from every event, so the page can't take it for
+  content; `state.isLateFinalMessage` depends on that.
+- **Terminal socket**: `terminal_socket.TerminalSocket` serves `/terminal` on
+  the UI server and relays a pseudo-terminal. It refuses a request whose
+  `Host` or `Origin` isn't the bound address. The page's first message carries
+  a token from `DashboardIPC.open_terminal`: random, for one handle, used once,
+  and valid for 10 seconds. A terminal has one attachment; a new one replaces
+  it. The backend, not the page, enforces view-only:
+  `DashboardIPC.control_terminal` names the attachment by its token, so a late
+  grant can't reach a newer one. Each read of output waits for the last send.
+  Detaching sends SIGHUP to the attach process group, then SIGKILL; the session
+  keeps running. Terminal bytes and tokens are never logged.
+- **xterm.js**: `ui/vendor/` holds xterm.js and its fit addon, with licenses.
+  It adds `<style>` elements, so `terminal.openStyled` gives those the
+  server's `style_nonce` while the terminal opens. It writes 24-bit colors as
+  `style` attributes, which no nonce admits, so `openStyled` also replaces the
+  private `_rowFactory._addStyle` with one that uses `element.style`. The
+  version is pinned, and `vendor.test.js` and `test_terminal_page.py` fail if an
+  upgrade breaks either. The tab swallows the sequences that xterm.js would
+  answer as input, and clipboard access (OSC 52).
 - **Single instance**: `main()` (`vauxhall.dashboard.main`) holds a `QLockFile` on
   `~/.config/vauxhall/dashboard.lock` (`INSTANCE_LOCK_FILE`) before creating
   `Pyloid`, because two dashboards would overwrite each other's view and card
@@ -453,16 +562,17 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   If the lock can't be created at all, such as on a read-only home, the
   dashboard logs a warning and runs without it.
 - **Shutdown**: When the UI loop exits, including after an exception or partial
-  startup failure, the dashboard marks the frontend not ready, closes the
-  MQTT client, and waits up to `SHUTDOWN_CLOSE_SECONDS` (1 second) for every
-  closed client's network loop to end, logging a warning if one is still
+  startup failure, the dashboard marks the frontend not ready, stops the
+  `Terminals` worker, which leaves sessions running, closes the MQTT client,
+  and waits up to `SHUTDOWN_CLOSE_SECONDS` (1 second) for every closed
+  client's network loop to end, logging a warning if one is still
   inside a connect attempt; that daemon thread ends with the process. Late
   telemetry is kept instead of being sent to the destroyed window, and other
   events still
   queued for the UI thread are dropped: saving the window state calls Pyloid, whose
   nested event loop can run them, and sending one to the deleted web view
   makes Pyloid wait forever for a result.
-- **Dialogs**: `vauxhall/dashboard/ui/js/dialog.js` opens and closes both
+- **Dialogs**: `vauxhall/dashboard/ui/js/dialog.js` opens and closes the
   modals. `openDialog` prefers `showModal()` and does nothing on an open
   dialog; `closeDialog` prefers `close()`. Without native dialog support both
   fall back to the `open` attribute, and the fallback dispatches the `close`
@@ -638,8 +748,9 @@ All contributors, including AI agents, must:
      After changing metadata, entry points, or bundled assets, also run
      `python -m build` and `twine check dist/*` to reproduce that check locally.
    - `.venv/bin/pytest -m packaged` runs the packaged dashboard startup test,
-     which is deselected by default because it downloads Qt. CI runs it on
-     Linux, macOS, and Windows.
+     which downloads Qt, and on Linux the Terminal tab in QtWebEngine
+     (`test_terminal_page.py`), which needs its system libraries. Both are
+     deselected by default. A CI job runs them, on Linux, macOS, and Windows.
    - With Node.js 20.19 or newer, run `npm test` for the frontend.
    - Frontend tests run with `--test-isolation=none`, so all files share one
      root: a top-level `beforeEach`, `afterEach`, `before`, or `after` runs

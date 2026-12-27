@@ -168,6 +168,52 @@ dropped; the agent is never blocked. See the known gaps for each agent in
 [integrations.md](integrations.md), for example that Claude Code has no
 interrupt event.
 
+## Launched agents and terminals
+
+**New agent… says `Terminals need Linux`, `Terminals need tmux`, or
+`Terminals need the diavlos package`.** Launching agents works only on Linux.
+Install tmux with your package manager. The diavlos package comes with the
+dashboard on Python 3.11 to 3.13; reinstall Vauxhall if it is missing. Restart
+the dashboard afterwards.
+
+**The terminal shows `claude: not found`**, or the same for another agent. The
+program isn't on the `PATH` of the shell in tmux. A tmux server that was
+already running keeps the environment it started with. Fix the `PATH` in your
+shell's startup file, then end the session and launch again. An agent that you
+start by hand in that terminal doesn't get linked to the card.
+
+**The card keeps saying `No telemetry yet`.** Open its terminal: the agent may
+be asking to trust the directory or its hooks. Otherwise its hooks aren't
+installed there, or can't reach the broker: launched agents don't get the
+dashboard's `VAUXHALL_MQTT_*` variables, so use
+`~/.config/vauxhall/vauxhall_hooks.json`.
+
+**A card has no `>_` button.** Only agents started with **New agent…** have a
+terminal. If this card continues a launched agent's session, look for the
+button on that agent's earlier card: it stays there after a new conversation
+in Codex, and after a `/clear` while the dashboard was closed.
+
+**The terminal says `The terminal has closed`.** The connection ended, for
+example with tmux's detach key, but the agent may still run. Click
+**Reconnect**.
+
+**A running agent disappeared from the dashboard.** The dashboard lists only
+sessions launched under its present host name and `TMUX_TMPDIR`. If one of them
+changed, the agent still runs. Restore the value, or end the agent with
+`diavlos-cli`, which is in the `bin` directory of the dashboard's Python
+environment, using the `TMUX_TMPDIR` it was launched with:
+
+```bash
+diavlos-cli list
+diavlos-cli terminate <handle>
+```
+
+If the tmux server's socket was deleted or unreachable, even for a few
+seconds, the dashboard took the agent for ended and removed its record, so
+`diavlos-cli` doesn't list it either. The agent keeps running. Once tmux
+answers again, `tmux list-sessions` shows it as `vauxhall-<agent>-<id>`; use
+`tmux attach -t <name>` or `tmux kill-session -t <name>`.
+
 ## Trust and permission prompts
 
 - **Claude Code** reads hooks from `.claude/settings.local.json` at startup.

@@ -21,7 +21,7 @@ session as a card in a grid.
 
 <p align="center">
   <img src="docs/dashboard.png" width="900"
-       alt="The Vauxhall dashboard showing six agent session cards: two Claude Code sessions thinking, a Codex session waiting for input, an idle Codex session, a Gemini CLI session in error, and a Gemini CLI session waiting for input.">
+       alt="The Vauxhall dashboard showing six agent session cards: a Claude Code session thinking, a Claude Code session waiting for input, a Codex session waiting for input, an idle Codex session, a Gemini CLI session in error, and a Gemini CLI session waiting for input. The waiting Claude Code card and the idle Codex card have a terminal button.">
 </p>
 
 ## Features
@@ -67,9 +67,16 @@ session as a card in a grid.
 - **Install hooks**: **Install Hooks…** picks a local workspace, shows which
   agents it uses and which already have hooks, and installs or reinstalls
   the ones you tick; see [Installing agent hooks](#installing-agent-hooks).
+- **Launch agents and use their terminals** (Linux with tmux): **New agent…**
+  starts Claude Code, Codex, or Gemini CLI in a directory you choose. The
+  agent's card gets a `>_` button that opens its terminal, where you can
+  watch it, or take control and answer it. **End agent…** in the card's ⋮
+  menu stops it; closing the dashboard doesn't. See
+  [Launching agents](#launching-agents).
 - **Keyboard and screen reader support**: Every control is a real button or a
   labeled form control. The activity pane and settings dialog are native dialogs
-  that close on Escape and return focus to the control that opened them. The
+  that close on Escape and return focus to the control that opened them; in a
+  terminal you control, Escape goes to the agent. The
   connection line is a live region, focus is always visible, and card movement
   and the pane's opening animation stop when the system requests reduced
   motion.
@@ -187,6 +194,11 @@ Requirements:
 | macOS | 12 or newer, Intel or Apple silicon | any |
 | Windows | 10 or newer, x86-64 or ARM64 | any |
 
+Launching agents and their terminals need Linux and
+[tmux](https://github.com/tmux/tmux). The dashboard install includes
+[diavlos](https://github.com/ipapadop/diavlos), which manages the sessions, on
+Linux with Python 3.11 to 3.13. Everything else works without them.
+
 The hooks depend only on `paho-mqtt`, which is pure Python, so they run
 anywhere a supported Python does. The dashboard's reach is narrower because
 `pyloid` pins `pyside6==6.9.2`, which ships binary wheels only for the
@@ -269,6 +281,36 @@ best effort because the record format can change and writes may lag hook events.
 See [docs/integrations.md](docs/integrations.md) for event mappings, manual
 configuration, the telemetry schema, and integrating other agents.
 
+### Launching agents
+
+On Linux with tmux, **New agent…** starts an agent on the dashboard's machine:
+
+1. Choose the directory, then the agent. Install its hooks there first, or its
+   card shows no activity.
+2. The agent's terminal opens in the activity pane. Agents often ask to trust a
+   new directory first: click **Take control** and answer.
+3. When the agent's hooks report, its card replaces the `No telemetry yet`
+   card. The `>_` button opens the terminal again.
+
+A terminal opens view-only. After **Take control**, every key goes to the
+agent, including Escape and Tab; Ctrl+Shift+F6 or **Release keyboard** leaves
+the terminal, and **Release control** makes it view-only again.
+
+Closing the pane or the dashboard leaves the agent running in its tmux
+session, and the next start of the dashboard finds it. To stop it, quit it in
+its terminal, or choose **End agent…** in the card's ⋮ menu.
+
+- Only agents started with **New agent…** get a terminal.
+- The dashboard connects to one terminal at a time, only while it shows it.
+  Opening a terminal resizes the agent's tmux window to the pane.
+- Launched agents don't get the dashboard's `VAUXHALL_*` variables; see
+  [docs/configuration.md](docs/configuration.md#launched-agents).
+- After a new conversation in Codex, or a `/clear` while the dashboard is
+  closed, the terminal button stays on the earlier card.
+
+See [docs/troubleshooting.md](docs/troubleshooting.md#launched-agents-and-terminals)
+if an agent doesn't start or its terminal is missing.
+
 ### Monitoring agents on other machines
 
 Keep the broker on the dashboard machine's loopback interface and forward it
@@ -320,6 +362,10 @@ pipx uninstall vauxhall
 rm -rf ~/.config/vauxhall   # settings and remembered view
 ```
 
+End agents that you launched from the dashboard first; uninstalling doesn't
+stop them. Their session list, `~/.local/state/diavlos`, is shared with
+`diavlos-cli`, so delete it only if you don't use that.
+
 Temporary files are in `vauxhall-*` directories in the system temporary
 directory; see [docs/privacy.md](docs/privacy.md#on-disk).
 
@@ -331,7 +377,8 @@ every tool call. Anyone who can connect to the broker can read all of it.
 Tool output is never published. The dashboard keeps telemetry content in
 memory only; it saves each card's identity and last known state, not its
 content, to disk so the grid survives a restart; see
-[docs/privacy.md](docs/privacy.md#retention).
+[docs/privacy.md](docs/privacy.md#retention). The dashboard can type only into
+agents it launched, and never stores, logs, or publishes terminal output.
 
 - Use the unauthenticated `localhost:1883` default for local development only.
 - Reach remote agents over SSH, as in
@@ -366,6 +413,8 @@ Report vulnerabilities through the repository's
   when the dashboard exits; only its identity and last known state persist
   across restarts, never prompt, message, command, error, token, or history
   content. See [docs/privacy.md](docs/privacy.md#retention).
+- **Terminals** are for agents launched from the dashboard, on Linux with tmux.
+  Their output isn't exposed to screen readers.
 - **Dashboard platforms** are limited to those PySide6 6.9.2 supports, and Qt
   is a large download.
 

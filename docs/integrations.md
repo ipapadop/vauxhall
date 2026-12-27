@@ -120,6 +120,15 @@ session an agent runs in, the built-in hooks publish it as
 digits, `_`, `.`, or `-`, starting with a letter or digit; any other value is
 ignored. An event that already has 16 `details` entries is published without it.
 
+The dashboard sets the variable for agents it
+[launches](../README.md#launching-agents), and uses the handle only to link a
+card to a terminal it launched itself. Telemetry can't give a card any other
+terminal: the dashboard ignores a handle it doesn't know, or one reported by
+another agent than the one it launched. The first matching card keeps the
+terminal until its session ends with `end_reason` `clear` or `resume`. Codex
+doesn't report these, so after a new Codex conversation the terminal stays on
+the earlier card.
+
 The built-in hooks also shorten any `details` string over 4,096 characters,
 such as a long prompt or command, to its first 4,095 characters and an
 ellipsis, so the event is still published. A long shell command, such as a

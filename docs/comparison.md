@@ -7,8 +7,9 @@ SPDX-License-Identifier: MIT
 
 Many open-source dashboards show what coding agents are doing. Few combine
 Vauxhall's three traits: Claude Code, Codex, and Gemini CLI in one view; an
-MQTT broker that collects telemetry from many machines; and a monitor-only
-design that sends nothing back to the agents.
+MQTT broker that collects telemetry from many machines; and one-way
+monitoring, which can't act on the agents it watches. It can type only into
+agents that it launched itself.
 
 This page covers open-source tools that show the live status of terminal
 coding agents, as described in their READMEs on 2026-10-28. "Not documented"
@@ -68,7 +69,7 @@ are ordered by closeness to Vauxhall's design.
 
 | Tool | Agents | Collection and transport | UI | OS | Many machines | Acts on agents | Alerts |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Vauxhall** | Claude Code, Codex, Gemini CLI | Hooks, MQTT QoS 1 with authentication and TLS | Desktop app (Pyloid) | Linux, macOS, Windows | Yes, any host that reaches the broker | No, monitor-only | OS notifications |
+| **Vauxhall** | Claude Code, Codex, Gemini CLI | Hooks, MQTT QoS 1 with authentication and TLS | Desktop app (Pyloid) | Linux, macOS, Windows | Yes, any host that reaches the broker | Launches agents locally, and types only into those (Linux) | OS notifications |
 | Claude Fleet | Claude Code | Shell hook, MQTT with authentication | Home Assistant dashboard | macOS, Linux, WSL | Yes, one row per computer | No | Phone alerts, status light |
 | ai-coding-agent-observatory | Claude Code, Codex, Gemini CLI | Native OpenTelemetry, collector | Web (Next.js) | Docker | Optional AWS mirror | No | Not documented |
 | claude-code-hooks-multi-agent-observability | Claude Code | Hooks, HTTP, WebSocket | Web (Vue) | Bun, localhost | Not documented | No | Text-to-speech |
@@ -94,10 +95,12 @@ Every peer that states a license uses MIT, as Vauxhall does.
   `Waiting for Input`, which drive the attention-first sort and
   notifications. The OpenTelemetry observatory also covers all three agents,
   but its metrics and logs carry no waiting state.
-- **Monitor-only.** Nothing flows from the dashboard to the agents.
-  Claude-Code-Agent-Monitor, claude-code-monitor, eyes-on-claude-code, and
-  claude-view can type into or launch sessions, so their UI is a way into the
-  agents.
+- **One-way monitoring.** Nothing flows back over the telemetry path, so an
+  agent started elsewhere can't be typed into. On Linux, the dashboard can
+  launch agents in tmux sessions and open those terminals, view-only until you
+  take control. Claude-Code-Agent-Monitor, claude-code-monitor,
+  eyes-on-claude-code, and claude-view can type into or launch sessions, so
+  their UI is a way into the agents.
 - **Bounded telemetry that stays off disk.** Both sides validate one shared
   schema; strings over 4,096 characters are cut, and Gemini's `args`, the
   complete tool input, is left out when it is longer. Prompts, commands, and
@@ -131,5 +134,5 @@ the least from it.
 | Setup without a broker | claude-code-dashboard, lazyagent, c9watch | Possible: a one-command local broker in the first-run instructions. |
 | More agents (Cursor, OpenCode, pi) | lazyagent, c9watch, Claude-Code-Agent-Monitor | Add each when it offers hooks. |
 | Searchable history and replay | disler, agents-observe, claude-view | Conflicts: it stores prompts and commands, which Vauxhall does not persist. |
-| Focus, type into, or launch sessions | claude-code-monitor, eyes-on-claude-code, Claude-Code-Agent-Monitor | Conflicts: it opens a channel back to the agents. |
+| Focus or type into sessions started elsewhere | claude-code-monitor, eyes-on-claude-code, Claude-Code-Agent-Monitor | Conflicts: it opens a channel back to agents that Vauxhall only monitors. Agents launched from the dashboard have a terminal. |
 | Discovery without hooks (processes, transcripts) | c9watch, claude-view, lazyagent | Conflicts: it sees only the local machine. |

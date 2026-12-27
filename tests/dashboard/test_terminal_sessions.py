@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import shlex
+import socket
 import subprocess
 import threading
 import time
@@ -115,6 +116,18 @@ def _kill(host: TerminalHost, handle: str) -> None:
         handle: The session's handle.
     """
     host.tmux("kill-session", "-t", f"={host.record(handle)['data']['session_name']}")
+
+
+def _place(host: TerminalHost) -> list[str]:
+    """Return the place that sessions of the private host record.
+
+    Args:
+        host: The private terminal host.
+
+    Returns:
+        The host name and the tmux directory.
+    """
+    return [socket.gethostname(), str(host.root)]
 
 
 def _leftovers(handle: str) -> list[Path]:
@@ -239,8 +252,8 @@ def test_only_running_launched_sessions_are_listed(host: TerminalHost) -> None:
         None,
         "text",
         {"vauxhall": None},
-        {"vauxhall": {"agent": "other", "card": None}},
-        {"vauxhall": {"agent": ["claude"], "card": None}},
+        {"vauxhall": {"agent": "other", "card": None, "place": _place(host)}},
+        {"vauxhall": {"agent": ["claude"], "card": None, "place": _place(host)}},
     ):
         _create_elsewhere(host, user_data)
     data = json.loads(host.registry.read_text(encoding="utf-8"))
@@ -268,7 +281,8 @@ def test_a_malformed_saved_card_is_ignored(host: TerminalHost, card: object) -> 
         host: The private terminal host.
         card: The recorded card.
     """
-    _create_elsewhere(host, {"vauxhall": {"agent": "claude", "card": card}})
+    launched = {"agent": "claude", "card": card, "place": _place(host)}
+    _create_elsewhere(host, {"vauxhall": launched})
     posted = Posted()
     with _running(host, posted):
         assert [terminal.card for terminal in posted.wait("terminals-found")] == [None]
@@ -825,6 +839,82 @@ def test_end_removes_only_a_launched_session(
     assert host.tmux("list-sessions", "-F", "#{session_name}") == "other-1"
 
 
+@pytest.mark.parametrize("state", ["active", "cleanup_pending"])
+def test_sessions_of_another_place_are_left_alone(
+    host: TerminalHost, state: str
+) -> None:
+    """They look ended from here, but may still run where they were launched.
+
+    Args:
+        host: The private terminal host.
+        state: The state of their records.
+    """
+    machine, directory = _place(host)
+    places: list[object] = [
+        ["elsewhere", directory],
+        [machine, "/elsewhere"],
+        [machine, ""],
+        [machine],
+        machine,
+        None,
+    ]
+    host.agent("exec cat")
+    others = [host.create(host.root) for _ in range(len(places) + 1)]
+    ended = host.create(host.root)
+    data = json.loads(host.registry.read_text(encoding="utf-8"))
+    for handle, place in zip(others, [*places, None], strict=True):
+        record = data["sessions"][handle]
+        record["state"] = state
+        record["user_data"]["vauxhall"]["place"] = place
+    # As an earlier version recorded it.
+    del data["sessions"][others[-1]]["user_data"]["vauxhall"]["place"]
+    host.registry.write_text(json.dumps(data), encoding="utf-8")
+    host.tmux("kill-server")
+    before = [host.record(handle) for handle in others]
+    posted = Posted()
+    with _running(host, posted, timing=Timing(poll=0.05)) as terminals:
+        assert posted.wait("terminals-found") == []
+        wait_until(lambda: ended not in host.handles(), "the release")
+        for handle in others:
+            terminals.save_link(Terminal(handle, "claude", "Claude Code", "/", CARD))
+            terminals.end(handle)
+            assert posted.wait("terminals-found") == []
+            assert posted.wait("end-done")["error"] == (
+                "This session was launched on another machine or with another "
+                "TMUX_TMPDIR"
+            )
+        assert asyncio.run(backend._release(host.registry, others)) == {}
+
+    assert host.handles() == others
+    assert [host.record(handle) for handle in others] == before
+
+
+def test_a_dashboard_with_another_tmux_directory_keeps_a_running_agent(
+    host: TerminalHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The dashboard that can reach the session still lists it afterwards.
+
+    Args:
+        host: The private terminal host.
+        monkeypatch: Pytest monkeypatch fixture.
+    """
+    host.agent("exec cat")
+    handle = host.create(host.root)
+    elsewhere = host.root / "elsewhere"
+    elsewhere.mkdir()
+    posted = Posted()
+    with monkeypatch.context() as other:
+        other.setenv("TMUX_TMPDIR", str(elsewhere))
+        with _running(host, posted, timing=Timing(poll=0.05)):
+            for _ in range(4):
+                assert posted.wait("terminals-found") == []
+
+    posted = Posted()
+    with _running(host, posted):
+        assert [found.handle for found in posted.wait("terminals-found")] == [handle]
+    assert host.status(handle) is SessionStatus.ACTIVE
+
+
 def test_a_saved_link_survives_a_restart(host: TerminalHost) -> None:
     """The link is saved as it was when saving was requested.
 
@@ -848,7 +938,7 @@ def test_a_saved_link_survives_a_restart(host: TerminalHost) -> None:
     with _running(host, posted):
         assert [found.card for found in posted.wait("terminals-found")] == [CARD]
     assert host.record(handle)["user_data"] == {
-        "vauxhall": {"agent": "claude", "card": list(CARD)}
+        "vauxhall": {"agent": "claude", "card": list(CARD), "place": _place(host)}
     }
     assert host.record(other)["user_data"] is None
 

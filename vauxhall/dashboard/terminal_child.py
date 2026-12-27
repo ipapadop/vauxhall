@@ -22,6 +22,7 @@ import os
 import secrets
 import shlex
 import signal
+import socket
 import sys
 import termios
 from collections.abc import Mapping, Sequence
@@ -93,6 +94,21 @@ def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
         if name not in _DROPPED_VARIABLES and not name.startswith("VAUXHALL_")
     }
     return {**kept, "TERM": "xterm-256color"}
+
+
+def session_place(environ: Mapping[str, str]) -> list[str]:
+    """Name the machine and the tmux server directory that an environment uses.
+
+    diavlos records neither, so from another place, such as another machine
+    with the same home directory, a running session looks ended.
+
+    Args:
+        environ: The environment that tmux commands run with.
+
+    Returns:
+        The host name and ``TMUX_TMPDIR``, which is empty when unset.
+    """
+    return [socket.gethostname(), environ.get("TMUX_TMPDIR", "")]
 
 
 def create_argv(registry: Path, agent: str, directory: Path) -> list[str]:
@@ -200,6 +216,7 @@ async def _create(registry: Path, agent: str, directory: Path) -> str:
         The session's handle.
     """
     name = f"vauxhall-{agent}-{secrets.token_hex(4)}"
+    launched = {"agent": agent, "card": None, "place": session_place(os.environ)}
     async with RegistryFile(registry).locked() as sessions:
         existing = _handles(sessions)
         diavlos = Diavlos(LocalTransport(), SessionFactory(), sessions)
@@ -208,7 +225,7 @@ async def _create(registry: Path, agent: str, directory: Path) -> str:
                 SessionType.TMUX,
                 session_name=name,
                 workspace=str(directory),
-                user_data={"vauxhall": {"agent": agent, "card": None}},
+                user_data={"vauxhall": launched},
             )
             with session:
                 await session.run_cmd(_agent_line(session.handle_id, PROGRAMS[agent]))

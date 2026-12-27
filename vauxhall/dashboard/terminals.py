@@ -468,21 +468,56 @@ def _launched(handle: str, record: dict[str, Any] | None) -> Terminal | None:
         record: The record, or ``None`` if there is none.
 
     Returns:
-        The terminal, or ``None`` if Vauxhall didn't launch the session on this
-        machine. diavlos saves ``user_data`` just after it activates a record,
-        so a session that is still starting is left out too.
+        The terminal, or ``None`` if Vauxhall didn't launch the session from
+        this place, where alone its status is known. diavlos saves
+        ``user_data`` just after it activates a record, so a session that is
+        still starting is left out too.
     """
     match record:
         case {
             "data": {"host": None, "workspace": str(workspace)},
             "user_data": {"vauxhall": {"agent": str(agent), **launched}},
-        } if agent in INSTALLERS:
+        } if agent in INSTALLERS and _is_here(launched):
             card = None
             match launched.get("card"):
                 case [str(name), str(session_id)]:
                     card = (name, session_id)
             return Terminal(handle, agent, INSTALLERS[agent].agent, workspace, card)
     return None
+
+
+def _is_here(launched: dict[str, Any]) -> bool:
+    """Return whether a session was launched from this machine and tmux directory.
+
+    Args:
+        launched: What Vauxhall recorded about the session.
+
+    Returns:
+        Whether it was. A record that names no place is another place's.
+    """
+    from vauxhall.dashboard.terminal_child import session_place  # noqa: PLC0415
+
+    return launched.get("place") == session_place(os.environ)
+
+
+def _refusal(record: dict[str, Any] | None) -> str:
+    """Explain why a session can't be ended from here.
+
+    Args:
+        record: Its record, which ``_launched`` rejects.
+
+    Returns:
+        The reason.
+    """
+    match record:
+        case {"user_data": {"vauxhall": {"agent": _, **launched}}} if not _is_here(
+            launched
+        ):
+            return (
+                "This session was launched on another machine or with another "
+                "TMUX_TMPDIR"
+            )
+    return "Vauxhall didn't launch this session"
 
 
 async def _read_terminals(registry: Path) -> tuple[list[Terminal], list[str]]:
@@ -614,17 +649,18 @@ async def _end(registry: Path, handle: str) -> None:
         handle: The session's handle.
 
     Raises:
-        TerminalError: If Vauxhall didn't launch the session, or it can't be ended.
+        TerminalError: If Vauxhall didn't launch the session from this place, or it
+            can't be ended.
     """
     async with _locked(registry) as sessions:
-        if _launched(handle, sessions.get_session(handle)) is None:
-            msg = "Vauxhall didn't launch this session"
-            raise TerminalError(msg)
+        record = sessions.get_session(handle)
+        if _launched(handle, record) is None:
+            raise TerminalError(_refusal(record))
         await _terminate(sessions, handle)
 
 
 async def _save_card(registry: Path, handle: str, card: Card | None) -> None:
-    """Record the card of a launched session, if the session still has a record.
+    """Record the card of a session launched from here that still has a record.
 
     Args:
         registry: The registry file.
@@ -634,7 +670,7 @@ async def _save_card(registry: Path, handle: str, card: Card | None) -> None:
     async with _locked(registry) as sessions:
         record = sessions.get_session(handle)
         if record is None or _launched(handle, record) is None:
-            logger.debug("Not saving the card of session %s, which is gone", handle)
+            logger.debug("Not saving the card of session %s: no such session", handle)
             return
         user_data = record["user_data"]
         launched = {**user_data["vauxhall"], "card": None if card is None else [*card]}

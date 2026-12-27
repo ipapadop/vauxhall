@@ -10,6 +10,7 @@ import select
 import shlex
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import termios
@@ -21,6 +22,7 @@ import pytest
 from diavlos import SessionStatus
 
 from tests.dashboard.terminal_host import WAIT_SECONDS, TerminalHost, wait_until
+from vauxhall.dashboard import terminal_child
 from vauxhall.dashboard.terminal_child import (
     PROGRAMS,
     attach_argv,
@@ -53,6 +55,17 @@ def test_child_environment_drops_dashboard_settings() -> None:
     }
 
 
+def test_the_place_names_the_machine_and_the_tmux_directory() -> None:
+    """An unset variable, for which tmux has a default, is recorded as empty."""
+    machine = socket.gethostname()
+
+    assert terminal_child.session_place({}) == [machine, ""]
+    assert terminal_child.session_place({"TMUX_TMPDIR": "/run/t"}) == [
+        machine,
+        "/run/t",
+    ]
+
+
 @pytest.mark.parametrize("shell", ["bash", "zsh", "fish"])
 def test_create_starts_the_agent_with_its_handle(
     host: TerminalHost, monkeypatch: pytest.MonkeyPatch, shell: str
@@ -83,7 +96,10 @@ def test_create_starts_the_agent_with_its_handle(
     assert "hunter2" not in "\n".join(environment)
     assert "hunter2" not in host.tmux("show-environment", "-g")
     record = host.record(handle)
-    assert record["user_data"] == {"vauxhall": {"agent": "claude", "card": None}}
+    place = [socket.gethostname(), str(host.root)]
+    assert record["user_data"] == {
+        "vauxhall": {"agent": "claude", "card": None, "place": place}
+    }
     assert record["data"]["session_name"].startswith("vauxhall-claude-")
 
 

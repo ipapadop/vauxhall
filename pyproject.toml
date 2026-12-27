@@ -131,6 +131,9 @@ quote-style = "double"
 [tool.pyright]
 include = ["vauxhall", "scripts"]
 pythonVersion = "3.11"
+typeCheckingMode = "strict"
+# Pyloid ships no types.
+reportMissingTypeStubs = "none"
 venvPath = "."
 venv = ".venv"
 # paho-mqtt re-exports CallbackAPIVersion, ReasonCode, and Properties from

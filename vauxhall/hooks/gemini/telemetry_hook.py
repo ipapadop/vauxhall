@@ -12,6 +12,7 @@ import json
 from functools import partial
 from typing import Any
 
+from vauxhall.core.json_types import is_json_array, is_json_object
 from vauxhall.core.telemetry import MAX_DETAIL_STRING_LENGTH
 from vauxhall.hooks import events, runner, scratch
 from vauxhall.hooks.identity import resolve_session_id
@@ -62,7 +63,7 @@ def _classify_tool_response(response: object) -> tuple[str, str, str | None]:
     Returns:
         The state, the status to show, and an error message when one applies.
     """
-    if not isinstance(response, dict):
+    if not is_json_object(response):
         return "Thinking", "result unavailable", None
     if events.is_cancelled(response):
         return "Idle", "cancelled", None
@@ -85,7 +86,7 @@ def _handle_notification(input_data: dict[str, Any]) -> events.Telemetry | None:
         return None
     # Gemini CLI names the tool only for MCP confirmations, as toolName.
     confirmation = input_data.get("details")
-    tool_name = confirmation.get("toolName") if isinstance(confirmation, dict) else None
+    tool_name = confirmation.get("toolName") if is_json_object(confirmation) else None
     details = {"prompt": input_data.get("message", "Permission required...")}
     if isinstance(tool_name, str) and tool_name:
         details["tool"] = tool_name
@@ -154,7 +155,7 @@ def _part_text(part: object) -> str:
     """
     if isinstance(part, str):
         return part
-    if isinstance(part, dict) and isinstance(part.get("text"), str):
+    if is_json_object(part) and isinstance(part.get("text"), str):
         return part["text"]
     return ""
 
@@ -168,13 +169,13 @@ def _is_final_model_response(llm_response: object) -> bool:
     Returns:
         Whether a candidate reports a reason that ends the response.
     """
-    if not isinstance(llm_response, dict):
+    if not is_json_object(llm_response):
         return False
     candidates = llm_response.get("candidates")
-    if not isinstance(candidates, list):
+    if not is_json_array(candidates):
         return False
     return any(
-        isinstance(candidate, dict)
+        is_json_object(candidate)
         and isinstance(candidate.get("finishReason"), str)
         and candidate["finishReason"] not in _UNFINISHED_REASONS
         for candidate in candidates
@@ -195,15 +196,13 @@ def _handle_after_model(input_data: dict[str, Any]) -> events.Telemetry | None:
         that does not finish the response.
     """
     llm_response = input_data.get("llm_response")
-    if not isinstance(llm_response, dict):
+    if not is_json_object(llm_response):
         return None
     candidates = llm_response.get("candidates")
-    first = candidates[0] if isinstance(candidates, list) and candidates else None
-    content = first.get("content") if isinstance(first, dict) else None
-    parts = content.get("parts") if isinstance(content, dict) else None
-    delta = (
-        "".join(_part_text(part) for part in parts) if isinstance(parts, list) else ""
-    )
+    first = candidates[0] if is_json_array(candidates) and candidates else None
+    content = first.get("content") if is_json_object(first) else None
+    parts = content.get("parts") if is_json_object(content) else None
+    delta = "".join(_part_text(part) for part in parts) if is_json_array(parts) else ""
     final = _is_final_model_response(llm_response)
     session_id = resolve_session_id(input_data)
     message = (
@@ -219,7 +218,7 @@ def _handle_after_model(input_data: dict[str, Any]) -> events.Telemetry | None:
     if message is not None:
         details["message"] = message
     usage = llm_response.get("usageMetadata")
-    if isinstance(usage, dict) and usage.get("totalTokenCount") is not None:
+    if is_json_object(usage) and usage.get("totalTokenCount") is not None:
         details["tokens"] = usage["totalTokenCount"]
     return "Thinking", details
 

@@ -9,7 +9,7 @@ from collections import deque
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from pyloid import Pyloid
 from PySide6.QtCore import QObject, Qt, Signal, Slot
@@ -19,6 +19,7 @@ from vauxhall.core.config_store import (
     check_user_config,
     save_user_config,
 )
+from vauxhall.core.json_types import is_json_array, is_json_object
 from vauxhall.core.logging import get_logger
 from vauxhall.core.telemetry import telemetry_validation_error
 from vauxhall.dashboard.config import DashboardConfig
@@ -199,13 +200,13 @@ class DashboardApp:
             data: The event payload.
         """
         if name == "status-update" and isinstance(data, tuple):
-            generation, message = data
+            generation, message = cast("tuple[int, str]", data)
             if generation != self._subscriber_generation:
                 return
             self.last_status = data = message
-        if name == "terminals-found" and isinstance(data, list):
+        if name == "terminals-found" and is_json_array(data):
             self.links.replace(data)
-        elif name == "agent-update" and isinstance(data, dict):
+        elif name == "agent-update" and is_json_object(data):
             # Also when nothing is launched: it removes the terminal's handle,
             # which the page must not take for a detail of the event.
             data, linked = self.links.observe(data)
@@ -214,7 +215,7 @@ class DashboardApp:
         # Before readiness, and after the window closes, only telemetry is
         # kept; the frontend gets the last status when it becomes ready.
         if not self.ipc.is_ready:
-            if name == "agent-update" and isinstance(data, dict):
+            if name == "agent-update" and is_json_object(data):
                 self._hold(data)
             return
         if name != "terminals-found":
@@ -279,7 +280,7 @@ class DashboardApp:
                 # revive it.
                 if (
                     name == "agent-update"
-                    and isinstance(data, dict)
+                    and is_json_object(data)
                     and data["agent"] in settings.dashboard.agent_denylist
                 ):
                     logger.debug(
@@ -403,7 +404,7 @@ class DashboardApp:
                 logger.warning("Rejected telemetry: %s", error)
                 return
 
-            assert isinstance(data, dict)
+            assert is_json_object(data)
             telemetry = dict(data)
 
             if telemetry["agent"] in settings.dashboard.agent_denylist:

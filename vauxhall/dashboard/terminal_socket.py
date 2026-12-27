@@ -30,6 +30,8 @@ from typing import Any, TypeVar
 
 from aiohttp import WSCloseCode, WSMsgType, web
 
+from vauxhall.core.json_types import is_json_object
+
 logger = logging.getLogger(__name__)
 
 _Result = TypeVar("_Result")
@@ -524,7 +526,7 @@ def _fields(text: str) -> dict[str, Any]:
         fields = json.loads(text)
     except (ValueError, RecursionError):
         return {}
-    return fields if isinstance(fields, dict) else {}
+    return fields if is_json_object(fields) else {}
 
 
 def _size(fields: dict[str, Any]) -> tuple[int, int] | None:
@@ -557,7 +559,9 @@ def _resize(terminal: int, size: tuple[int, int]) -> None:
     termios.tcsetwinsize(terminal, size)
 
 
-def _start(argv: list[str], size: tuple[int, int]) -> tuple[int, subprocess.Popen]:
+def _start(
+    argv: list[str], size: tuple[int, int]
+) -> tuple[int, subprocess.Popen[bytes]]:
     """Start a child in a new session, on a new pseudo-terminal.
 
     Args:
@@ -592,7 +596,7 @@ def _start(argv: list[str], size: tuple[int, int]) -> tuple[int, subprocess.Pope
     return terminal, child
 
 
-async def _end(terminal: int, child: subprocess.Popen) -> None:
+async def _end(terminal: int, child: subprocess.Popen[bytes]) -> None:
     """Hang up a child's process group, and kill what is left of it.
 
     The group holds only the attach child and its tmux client, so the session
@@ -622,7 +626,7 @@ async def _end(terminal: int, child: subprocess.Popen) -> None:
             logger.warning("A terminal's process %s didn't end", child.pid)
 
 
-def _has_exited(child: subprocess.Popen) -> bool:
+def _has_exited(child: subprocess.Popen[bytes]) -> bool:
     """Tell whether a child exited, without reaping it.
 
     Until it is reaped, no other process group can get its number.
@@ -637,7 +641,7 @@ def _has_exited(child: subprocess.Popen) -> bool:
     return os.waitid(os.P_PID, child.pid, options) is not None
 
 
-def _signal_group(child: subprocess.Popen, number: signal.Signals) -> None:
+def _signal_group(child: subprocess.Popen[bytes], number: signal.Signals) -> None:
     """Send a signal to a child's process group.
 
     Args:

@@ -6,6 +6,7 @@
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 from vauxhall.hooks.claude import telemetry_hook as claude_hook
 from vauxhall.hooks.codex import telemetry_hook as codex_hook
@@ -134,7 +135,7 @@ def _detect(workspace: Path, agent: str, installer: HookInstaller) -> dict[str, 
     return entry
 
 
-def _has_owned_handler(settings: dict, installer: HookInstaller) -> bool:
+def _has_owned_handler(settings: dict[str, Any], installer: HookInstaller) -> bool:
     """Return whether validated settings hold a handler the installer wrote.
 
     Args:

@@ -335,6 +335,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0
             case ["attach", registry, handle]:
                 return _attach(registry, handle)
+            case _:
+                pass
     except (Exception, KeyboardInterrupt) as exc:
         print(_reason(exc), file=sys.stderr)
         return 1

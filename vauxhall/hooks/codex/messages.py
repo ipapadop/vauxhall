@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from vauxhall.core.files import NOFOLLOW, write_atomically
+from vauxhall.core.json_types import is_json_object
 from vauxhall.core.logging import get_logger
 from vauxhall.hooks.scratch import claim, private_directory, remove_old_files
 from vauxhall.hooks.text import message_text
@@ -54,15 +55,15 @@ def _commentary_text(line: bytes, turn_id: str) -> str | None:
         record = json.loads(line)
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
-    if not isinstance(record, dict) or record.get("type") != "event_msg":
+    if not is_json_object(record) or record.get("type") != "event_msg":
         return None
     payload = record.get("payload")
-    if not isinstance(payload, dict) or payload.get("type") != "item_completed":
+    if not is_json_object(payload) or payload.get("type") != "item_completed":
         return None
     item = payload.get("item")
     if (
         payload.get("turn_id") != turn_id
-        or not isinstance(item, dict)
+        or not is_json_object(item)
         or item.get("type") != "AgentMessage"
         or item.get("phase") != "commentary"
     ):

@@ -6,6 +6,7 @@
 from functools import partial
 from typing import Any
 
+from vauxhall.core.json_types import is_json_object
 from vauxhall.hooks import events, runner, scratch
 from vauxhall.hooks.codex.messages import new_messages
 
@@ -21,7 +22,7 @@ def _classify_tool_response(response: object) -> tuple[str, str, str | None]:
     Returns:
         The state, the status to show, and an error message when one applies.
     """
-    if not isinstance(response, dict):
+    if not is_json_object(response):
         return "Thinking", "result unavailable", None
     if events.is_cancelled(response):
         return "Idle", "cancelled", None

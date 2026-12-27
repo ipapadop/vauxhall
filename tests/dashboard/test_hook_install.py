@@ -3,6 +3,7 @@
 
 """Tests for running the hook installer from the dashboard."""
 
+import io
 import subprocess
 import sys
 import threading
@@ -108,6 +109,18 @@ def test_output_lines_are_posted_in_order_then_done(tmp_path: Path) -> None:
         ("install-output", {"line": "b�"}),
         ("install-done", {"ok": True, "returncode": 0}),
     ]
+
+
+def test_the_output_pipe_is_closed(tmp_path: Path) -> None:
+    """An install leaves no open file behind in the dashboard."""
+    process = FakeProcess()
+    process.stdout = io.StringIO("a\n")
+    runner, _, posted = _runner(process)
+
+    runner.install_hooks(tmp_path, ["claude"])
+    posted.wait()
+
+    assert process.stdout.closed
 
 
 def test_nonzero_exit_reports_failure(tmp_path: Path) -> None:

@@ -251,6 +251,30 @@ def test_other_ends_keep_the_link(changes: dict) -> None:
     assert _cards(table) == {"h1": ("Claude Code", "s1")}
 
 
+def test_a_session_replaced_before_the_first_list_hands_over_its_terminal() -> None:
+    """The dashboard gets telemetry before it has read the registry."""
+    table = LinkTable()
+    table.observe(_event("s1", state="Idle", end_reason="clear"))
+
+    table.replace([_terminal(card=("Claude Code", "s1"))])
+    assert _cards(table) == {"h1": None}
+    table.observe(_event("s1"))
+    assert _cards(table) == {"h1": None}
+    table.observe(_event("s2"))
+
+    assert _cards(table) == {"h1": ("Claude Code", "s2")}
+
+
+def test_an_early_end_of_another_session_keeps_the_saved_card() -> None:
+    """An agent started by the launched one reports the same handle."""
+    table = LinkTable()
+    table.observe(_event("other", state="Idle", end_reason="clear"))
+
+    table.replace([_terminal(card=("Claude Code", "s1"))])
+
+    assert _cards(table) == {"h1": ("Claude Code", "s1")}
+
+
 def test_replace_keeps_changes_made_since_the_registry_was_read() -> None:
     """Neither a new link nor a released one is undone by an older reading."""
     linked, released = ("Claude Code", "s1"), ("Claude Code", "s2")

@@ -434,20 +434,33 @@ test('Cancel in the New agent dialog, and a cancelled picker, return focus to it
     }
 });
 
-test('Escape can\'t close the New agent dialog while the agent starts', async (t) => {
+test('Escape closes the New agent dialog while the agent starts, and the status line tells the outcome', async (t) => {
+    const page = await bootTerminals(t, []);
+    await page.click('new-agent-btn');
+    await page.click('launch-run');
+    assert.equal(page.focused().id, 'launch-cancel');
+
+    page.escape('launch-dialog');
+    assert.equal(page.isOpen('launch-dialog'), false);
+    assert.equal(page.focused().id, 'new-agent-btn');
+
+    page.$('search-input').focus();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    page.listeners['launch-done']({ ok: false, handle: null, error: 'tmux failed' });
+    assert.equal(page.isOpen('launch-dialog'), false);
+    assert.equal(page.focused().id, 'search-input');
+    t.mock.timers.tick(100);
+    assert.match(page.$('js-status').innerText, /Could not start .*: tmux failed/);
+});
+
+test('a failed launch focuses Start in the open New agent dialog', async (t) => {
     const page = await bootTerminals(t, []);
     await page.click('new-agent-btn');
     await page.click('launch-run');
 
-    page.escape('launch-dialog');
-    assert.ok(page.isOpen('launch-dialog'));
-    page.escape('launch-dialog', { repeated: true });
-    assert.ok(page.isOpen('launch-dialog'));
-
     page.listeners['launch-done']({ ok: false, handle: null, error: 'tmux failed' });
+
     assert.equal(page.focused().id, 'launch-run');
-    page.escape('launch-dialog');
-    assert.equal(page.isOpen('launch-dialog'), false);
 });
 
 test('closing a launched agent\'s terminal returns focus to New agent…', async (t) => {

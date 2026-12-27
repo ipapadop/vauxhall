@@ -278,10 +278,11 @@ the new stale threshold and card limit back to the UI.
   `no hooks: no activity will be shown` and can be started. Where terminals are
   unavailable the button skips the picker, and the dialog gives the reason with
   **Start** disabled, because a disabled button can't explain itself to
-  keyboard users. While a launch runs, the dialog locks like the install
-  dialog (`dialog.holdWhileRunning`). A failure shows in the dialog; success
-  opens the pane on the new terminal. A denylisted agent isn't launched, since
-  it would have no card.
+  keyboard users. While a launch runs, the choice is locked, but the dialog can
+  be closed, because the wait for the registry lock has no limit; **New agent…**
+  opens it again. A failure shows in the dialog, and success opens the pane on
+  the new terminal. Once the dialog is closed, both go to the status line
+  instead. A denylisted agent isn't launched, since it would have no card.
 - **Placeholder cards**: An agent can ask to trust its directory before any
   hook runs. A launched terminal whose card isn't on the grid therefore gets a
   card that says `No telemetry yet` and the start of its handle
@@ -368,8 +369,7 @@ the new stale threshold and card limit back to the UI.
   own click-to-open handler sits on top of the workspace button rather than
   replacing it. The activity, agent menu, install, New agent, End agent, and settings modals are `<dialog>` elements opened with `showModal()`, so the
   browser contains focus and Escape closes them (the install dialog
-  ignores it while an install runs, and the New agent dialog while an agent
-  starts); closing returns focus to the
+  ignores it while an install runs); closing returns focus to the
   control that opened it, or to the agent grid when that control's card was
   evicted, hidden, or filtered out meanwhile, since a hidden control can't
   take focus. Each card is a `group` named by agent and session, and its
@@ -541,13 +541,18 @@ the new stale threshold and card limit back to the UI.
   `create` types `env VAUXHALL_TUNNEL_SESSION=<handle> sh -c 'exec <program>' &&
   exit` into the user's shell, so a failed start stays readable. A creation
   that takes over 60 seconds gets one SIGINT, which rolls it back, and SIGKILL
-  only 20 seconds later, because a kill can leave a session behind.
+  only 20 seconds later, because a kill can leave a session behind. Shutdown
+  sends the SIGINT too, but no SIGKILL: the child finishes its cleanup after the
+  dashboard has exited, and ends itself with SIGALRM after
+  `CREATE_LIMIT_SECONDS`, so that a hung one doesn't keep the registry lock.
 - **Terminal links**: `LinkTable`, used only on the UI thread, links a terminal
   to the first card that reports its handle and its agent. The link moves only
   after that card's session ends with `clear` or `resume`, since an agent
   started by the launched one inherits the handle. A `/clear` that the
   dashboard doesn't see leaves the terminal on the older card, as does a new
-  Codex conversation, because Codex reports no such reason. A session resumed
+  Codex conversation, because Codex reports no such reason. One that arrives
+  before the first registry reading is remembered, so `replace` doesn't restore
+  the old link. A session resumed
   in a second launched terminal stays linked to the first while that one runs.
   Links are telemetry-based, so a publisher on the broker can move a terminal
   to a card of its choice with a forged `clear` and a new session ID. It can't

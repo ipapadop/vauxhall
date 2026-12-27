@@ -11,6 +11,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import termios
 from collections.abc import Callable
 from contextlib import suppress
@@ -461,6 +462,26 @@ def test_create_refuses_bad_arguments(
     assert error.startswith(reason)
     assert len(error.splitlines()) == 1
     assert not host.registry.exists()
+
+
+def test_a_create_that_hangs_ends_by_itself(host: TerminalHost) -> None:
+    """After the dashboard has quit, nothing else would end it.
+
+    Args:
+        host: The private terminal host.
+    """
+    code = """
+import sys
+from vauxhall.dashboard import terminal_child
+
+terminal_child.CREATE_LIMIT_SECONDS = 1
+sys.exit(terminal_child.run())
+"""
+    argv = [sys.executable, "-c", code, "create", host.registry, "claude", host.root]
+    with host.held_lock():
+        result = subprocess.run(argv, check=False, timeout=WAIT_SECONDS)
+
+    assert result.returncode == -signal.SIGALRM
 
 
 def test_waiting_for_the_registry_keeps_the_error_to_one_line(

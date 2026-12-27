@@ -201,6 +201,9 @@ the new stale threshold and card limit back to the UI.
   `/home` or a Windows drive letter (such as `C:\`) are labeled LOCAL, and all
   others REMOTE. The environment belongs to the session, so an event without
   `env` keeps the card's badge, and only the first workspace is guessed from.
+  A card linked to a launched terminal is always local, so `LinkTable.observe`
+  adds `env` `local` to its events that report none, which also corrects a
+  restored card's guess.
 - **Metrics**: Positive `tokens` and `duration` values appear as footer badges.
   They reset when an `Acting` event, or a `Thinking` event with a `prompt`,
   starts a new operation.
@@ -284,11 +287,17 @@ the new stale threshold and card limit back to the UI.
   (`card.createPlaceholder`). It opens the terminal, and its first telemetry
   replaces it. The fleet total counts it, but it is never stale, evicted,
   counted toward `max_active_agents`, or saved, and its menu lacks
-  **Hide until next event**, because no event would bring it back.
+  **Hide until next event**, because no event would bring it back. Its key,
+  `terminal:<handle>`, isn't a JSON array like `state.agentKey`'s, so no
+  telemetry can write to it.
 - **Terminal tab**: A card linked to a launched terminal has a `>_` button,
   and its pane has **Timeline** and **Terminal** tabs. Only a terminal on show
   is attached: leaving the tab, closing the pane, or hiding the window
-  detaches, and never ends the agent. Attaching resizes the agent's tmux
+  detaches, and never ends the agent. Above the controls, and as the
+  description of **Take control**, the tab names the agent, launch directory,
+  and first 8 characters of the handle from the backend's terminal entry
+  (`terminals.describeTerminal`), never from the card, whose telemetry anyone
+  on the broker can publish. Attaching resizes the agent's tmux
   window to the tab, and later resizes follow. Each attachment starts
   view-only: no key is sent, so Escape closes the pane. **Take control** sends
   keys, including Escape and Tab, to the agent. **Release keyboard** or
@@ -299,7 +308,8 @@ the new stale threshold and card limit back to the UI.
   `/clear` keeps the tab open on the next session's card. xterm.js's screen
   reader mode is off, so output isn't exposed to screen readers.
 - **End agent**: A card with a terminal has **End agent…** in its ⋮ menu. It
-  asks first, in `end-dialog` with focus on **Cancel**. The dialog can be
+  asks first, in `end-dialog` with focus on **Cancel**, and names the agent
+  with `describeTerminal` too. The dialog can be
   closed while the end runs, because the wait for the registry lock has no
   limit. A later failure opens it again, or goes to the status line if another
   dialog is open or the terminal has left the list. An agent that exits by
@@ -515,10 +525,14 @@ the new stale threshold and card limit back to the UI.
   place is left alone, because its session would look ended from here. When
   idle, the worker releases launched sessions that ended and retries ends that
   failed. diavlos reports a session as ended when the tmux socket can't be
-  reached, so the record then goes while the agent keeps running.
+  reached, or when the user renamed the tmux session, which it finds by name,
+  so the record then goes while the agent keeps running. The fix belongs in
+  diavlos; [troubleshooting.md](docs/troubleshooting.md#launched-agents-and-terminals)
+  tells users how to reach such an agent.
   `terminals.py` imports `terminal_child` and diavlos only inside functions, so
   the dashboard starts without them; `unavailable_reason` checks for Linux,
-  tmux, and diavlos.
+  tmux, and diavlos. diavlos itself refuses to create a session with tmux older
+  than 2.1.
 - **Terminal child**: `terminal_child` runs as its own process, because the
   dashboard is a multithreaded Qt process. `child_environment` drops
   `VAUXHALL_*`, which can hold the MQTT password, Pyloid's Qt variables,
@@ -532,7 +546,12 @@ the new stale threshold and card limit back to the UI.
   after that card's session ends with `clear` or `resume`, since an agent
   started by the launched one inherits the handle. A `/clear` that the
   dashboard doesn't see leaves the terminal on the older card, as does a new
-  Codex conversation, because Codex reports no such reason. `observe` also
+  Codex conversation, because Codex reports no such reason. A session resumed
+  in a second launched terminal stays linked to the first while that one runs.
+  Links are telemetry-based, so a publisher on the broker can move a terminal
+  to a card of its choice with a forged `clear` and a new session ID. It can't
+  type into the agent, and the tab and the End agent dialog name the real one;
+  keep them on the terminal entry. `observe` also
   removes `tunnel_session` from every event, so the page can't take it for
   content; `state.isLateFinalMessage` depends on that.
 - **Terminal socket**: `terminal_socket.TerminalSocket` serves `/terminal` on
@@ -750,7 +769,8 @@ All contributors, including AI agents, must:
    - `.venv/bin/pytest -m packaged` runs the packaged dashboard startup test,
      which downloads Qt, and on Linux the Terminal tab in QtWebEngine
      (`test_terminal_page.py`), which needs its system libraries. Both are
-     deselected by default. A CI job runs them, on Linux, macOS, and Windows.
+     deselected by default. A CI job runs the startup test on Linux, macOS, and
+     Windows, and the terminal tests on Linux only.
    - With Node.js 20.19 or newer, run `npm test` for the frontend.
    - Frontend tests run with `--test-isolation=none`, so all files share one
      root: a top-level `beforeEach`, `afterEach`, `before`, or `after` runs

@@ -195,7 +195,7 @@ Requirements:
 | Windows | 10 or newer, x86-64 or ARM64 | any |
 
 Launching agents and their terminals need Linux and
-[tmux](https://github.com/tmux/tmux). The dashboard install includes
+[tmux](https://github.com/tmux/tmux) 2.1 or newer. The dashboard install includes
 [diavlos](https://github.com/ipapadop/diavlos), which manages the sessions, on
 Linux with Python 3.11 to 3.13. Everything else works without them.
 
@@ -286,7 +286,8 @@ configuration, the telemetry schema, and integrating other agents.
 On Linux with tmux, **New agent…** starts an agent on the dashboard's machine:
 
 1. Choose the directory, then the agent. Install its hooks there first, or its
-   card shows no activity.
+   card shows no activity. Reinstall hooks that an older version of Vauxhall
+   installed, or the agent gets a second card without a terminal.
 2. The agent's terminal opens in the activity pane. Agents often ask to trust a
    new directory first: click **Take control** and answer.
 3. When the agent's hooks report, its card replaces the `No telemetry yet`
@@ -306,7 +307,12 @@ its terminal, or choose **End agent…** in the card's ⋮ menu.
 - Launched agents don't get the dashboard's `VAUXHALL_*` variables; see
   [docs/configuration.md](docs/configuration.md#launched-agents).
 - After a new conversation in Codex, or a `/clear` while the dashboard is
-  closed, the terminal button stays on the earlier card.
+  closed, the terminal button stays on the earlier card. A session resumed in a
+  second launched terminal stays linked to the first while that one runs.
+- The **Terminal** tab and the **End agent…** dialog name the launched agent,
+  its directory, and its terminal. Check them if others can publish to your
+  broker; see [docs/integrations.md](docs/integrations.md#telemetry-schema).
+- Launching Gemini CLI hasn't been checked with a real Gemini CLI.
 
 See [docs/troubleshooting.md](docs/troubleshooting.md#launched-agents-and-terminals)
 if an agent doesn't start or its terminal is missing.
@@ -408,7 +414,7 @@ Report vulnerabilities through the repository's
   be swapped. See [docs/integrations.md](docs/integrations.md).
 - **LOCAL/REMOTE badge**: built-in hooks don't send `env`, so the badge is
   inferred from the workspace path, and remote workspaces under `/home` show
-  LOCAL.
+  LOCAL. Agents launched from the dashboard always show LOCAL.
 - **Card content isn't stored**: a card's activity log and history are lost
   when the dashboard exits; only its identity and last known state persist
   across restarts, never prompt, message, command, error, token, or history

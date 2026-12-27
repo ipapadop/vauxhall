@@ -197,6 +197,11 @@ Like any other field, the denylist is read-only, with the buttons disabled
 and a reason shown, when a `vauxhall_dashboard.json` in the current directory
 takes precedence over the per-user file.
 
+Denylisting an agent also hides the terminals of the ones you
+[launched](../README.md#launching-agents), and the dashboard then refuses to
+open, control, end, or launch that agent. Agents that already run keep
+running. To get their terminals back, remove the name from the denylist.
+
 ## Remembered view
 
 The dashboard keeps view preferences in `~/.config/vauxhall/dashboard_state.json`,

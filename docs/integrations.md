@@ -82,7 +82,8 @@ Operation values such as `tool`, `cmd`, `prompt`, `message`, `status`, `error`,
 card by `agent` and `session_id`; `workspace` is the session's current
 directory, and the card shows the latest one. An `Idle` event with
 `end_reason` `clear` or `resume` removes its session's card. The optional `env` field is top-level;
-an event without it keeps the `env` its session last reported.
+an event without it keeps the `env` its session last reported, except on a card
+linked to a [launched](../README.md#launching-agents) agent's terminal, which is then `local`.
 
 ## Telemetry Schema
 
@@ -122,12 +123,22 @@ ignored. An event that already has 16 `details` entries is published without it.
 
 The dashboard sets the variable for agents it
 [launches](../README.md#launching-agents), and uses the handle only to link a
-card to a terminal it launched itself. Telemetry can't give a card any other
-terminal: the dashboard ignores a handle it doesn't know, or one reported by
-another agent than the one it launched. The first matching card keeps the
-terminal until its session ends with `end_reason` `clear` or `resume`. Codex
-doesn't report these, so after a new Codex conversation the terminal stays on
-the earlier card.
+card to a terminal it launched itself. It ignores a handle it doesn't know, or
+one reported by another agent than the one it launched. The first matching card
+keeps the terminal until its session ends with `end_reason` `clear` or
+`resume`. Codex doesn't report these, so after a new Codex conversation the
+terminal stays on the earlier card. A session resumed in a second launched
+terminal stays linked to the first while that one runs. A linked card's
+environment is `local` unless its events report `env`.
+
+The link is only as trustworthy as the broker. Anyone who can publish to it can
+read a handle from the telemetry and move that terminal to a card of their
+choice, by reporting the end of the linked session and then the handle under
+another session ID. They can't type into an agent: only the dashboard's window
+sends input, after you click **Take control**. The **Terminal** tab and the
+**End agent…** dialog name the agent that the terminal really belongs to, its
+launch directory, and the start of its handle, taken from the dashboard's
+own record and not from telemetry. Check them before you type or confirm.
 
 The built-in hooks also shorten any `details` string over 4,096 characters,
 such as a long prompt or command, to its first 4,095 characters and an

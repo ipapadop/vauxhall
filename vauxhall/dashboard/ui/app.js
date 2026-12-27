@@ -19,6 +19,7 @@ import { initInstall } from './js/install.js';
 import { initIPC } from './js/ipc.js';
 import { initEnd, initLaunch } from './js/launch.js';
 import { initSettings } from './js/settings.js';
+import { createStatusLine } from './js/status.js';
 import { createTerminalTab } from './js/terminal.js';
 import { createTerminals } from './js/terminals.js';
 import { cacheTheme, cachedTheme, createDebounce, createPreferenceSaver, isTheme, restorePreferences } from './js/preferences.js';
@@ -28,11 +29,11 @@ import { cacheTheme, cachedTheme, createDebounce, createPreferenceSaver, isTheme
  */
 async function init() {
     console.log("Vauxhall Dashboard Initialized");
-    const status = document.getElementById('js-status');
     const grid = document.getElementById('agent-grid');
 
     if (!grid) return;
 
+    const statusLine = createStatusLine(document.getElementById('js-status'));
     const logoLink = document.getElementById('logo-link');
     const searchInput = document.getElementById('search-input');
     const sortSelect = document.getElementById('sort-select');
@@ -139,6 +140,8 @@ async function init() {
 
     const end = initEnd(window.ipc?.DashboardIPC, {
         restoreFocus: (opener) => focusTarget(opener).focus?.(),
+        isListed: (handle) => terminals.keyFor(handle) !== undefined,
+        notify: statusLine.notify,
     });
     const menuEnd = document.getElementById('card-menu-end');
     menuEnd?.addEventListener('click', () => {
@@ -182,13 +185,15 @@ async function init() {
     });
 
     // Opens the pane on a terminal's tab, from its card or once it is launched.
+    // Returns whether the terminal has a card to open.
     const openTerminal = (handle, opener = null) => {
         const key = terminals.keyFor(handle);
-        if (!agents[key]) return;
+        if (!agents[key]) return false;
         historyTarget.key = key;
         historyTarget.opener = opener;
         openHistoryModal(key, agents);
         terminalTab.show(handle);
+        return true;
     };
     const terminals = createTerminals(fleet, { openTerminal });
 
@@ -198,7 +203,7 @@ async function init() {
         const key = historyTarget.key;
         const followed = terminalTab.handle ?? (isPlaceholder(agents[key]) ? terminals.handleFor(key) : null);
         terminals.apply(list);
-        end?.onTerminalsChanged((handle) => terminals.keyFor(handle) !== undefined);
+        end?.onTerminalsChanged();
         if (menuTarget.key) {
             if (agents[menuTarget.key]) refreshMenu();
             else closeMenu();
@@ -321,7 +326,13 @@ async function init() {
 
         initSettings(window.ipc?.DashboardIPC);
         const install = initInstall(window.ipc?.DashboardIPC);
-        const launch = initLaunch(window.ipc?.DashboardIPC, { openTerminal });
+        const launch = initLaunch(window.ipc?.DashboardIPC, {
+            openTerminal: (handle, opener) => {
+                // The list lacks the terminal when the registry can't be read.
+                if (!openTerminal(handle, opener)) statusLine.notify('The agent started, but its terminal is not available');
+            },
+            notify: statusLine.notify,
+        });
 
         if (window.ipc?.DashboardIPC) {
             try {
@@ -383,7 +394,7 @@ async function init() {
                 scheduleCardSave();
             },
             onStatusUpdate: (msg) => {
-                if (status) status.innerText = msg;
+                statusLine.setConnection(msg);
             },
             onSettingsChanged: (changed) => {
                 staleThresholdMs = changed.stale_threshold * 1000;
@@ -406,11 +417,11 @@ async function init() {
             onLaunchDone: launch?.onDone,
             onEndDone: end?.onDone,
             onReady: () => {
-                if (status) status.innerText = "Connected to Agent Fleet";
+                statusLine.setConnection("Connected to Agent Fleet");
             },
             onError: (err) => {
                 console.error("IPC Error:", err);
-                if (status) status.innerText = err;
+                statusLine.setConnection(err);
             }
         });
 

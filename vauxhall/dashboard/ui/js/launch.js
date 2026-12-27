@@ -8,10 +8,9 @@
  * @description The New agent and End agent dialogs.
  */
 
-import { closeDialog, openDialog } from './dialog.js';
+import { closeDialog, holdWhileRunning, isAnyDialogOpen, isOpen, openDialog } from './dialog.js';
 import { element } from './dom.js';
-
-const isOpen = (dialog) => dialog.hasAttribute('open');
+import { request } from './ipc.js';
 
 /**
  * Finds a dialog's elements.
@@ -23,38 +22,6 @@ const isOpen = (dialog) => dialog.hasAttribute('open');
 function findParts(prefix, names) {
     const parts = Object.fromEntries(names.map((name) => [name, document.getElementById(`${prefix}-${name}`)]));
     return Object.values(parts).every(Boolean) ? parts : null;
-}
-
-/**
- * Keeps a dialog open while its request runs, so the outcome has a place to
- * show. Chromium can let a repeated Escape through despite preventDefault, so
- * a close during a request opens the dialog again.
- * @param {HTMLDialogElement} dialog - The dialog.
- * @param {() => boolean} isRunning - Whether a request runs.
- * @param {() => void} onClosed - Called when the dialog has closed.
- */
-function holdWhileRunning(dialog, isRunning, onClosed) {
-    dialog.addEventListener('cancel', (event) => { if (isRunning()) event.preventDefault(); });
-    dialog.addEventListener('close', () => {
-        if (isRunning()) openDialog(dialog);
-        // The event is queued, so an outcome may have opened the dialog again.
-        else if (!isOpen(dialog)) onClosed();
-    });
-}
-
-/**
- * Sends a request to the bridge.
- * @param {() => Promise<string>} send - Calls the bridge.
- * @param {string} failure - The error to show when the call itself fails.
- * @returns {Promise<{ok: boolean, error?: string}>} The reply.
- */
-async function request(send, failure) {
-    try {
-        return JSON.parse(await send());
-    } catch (err) {
-        console.error(`${failure}:`, err);
-        return { ok: false, error: failure };
-    }
 }
 
 /**
@@ -73,11 +40,13 @@ function agentLabel({ name, installed, error }) {
  * @param {object} callbacks - What the dialog leads to.
  * @param {(handle: string, opener: HTMLElement) => void} callbacks.openTerminal -
  *   Opens the new terminal; `opener` is the control to focus again.
+ * @param {(text: string) => void} callbacks.notify - Reports a picker error
+ *   outside the dialog.
  * @returns {{onDone: Function, setUnavailable: Function} | null} The handler
  *     for the `launch-done` event and the setter of the reason why terminals
  *     are unavailable, or `null` without the bridge or markup.
  */
-export function initLaunch(ipc, { openTerminal }) {
+export function initLaunch(ipc, { openTerminal, notify }) {
     const button = document.getElementById('new-agent-btn');
     const parts = findParts('launch', ['dialog', 'choices', 'path', 'agents', 'error', 'outcome', 'cancel', 'run']);
     if (!ipc?.select_install_directory || !ipc.launch_agent || !button || !parts) return null;
@@ -151,8 +120,7 @@ export function initLaunch(ipc, { openTerminal }) {
         const result = await request(() => ipc.select_install_directory(), 'Could not choose a directory');
         choosing = false;
         if (!result.ok) {
-            const status = document.getElementById('js-status');
-            if (result.error && status) status.textContent = result.error;
+            if (result.error) notify(result.error);
             button.focus();
             return;
         }
@@ -189,80 +157,100 @@ export function initLaunch(ipc, { openTerminal }) {
 }
 
 /**
- * Wires the End agent dialog.
+ * Wires the End agent dialog. An end can wait long for the registry, so the
+ * dialog can be closed while it runs.
  * @param {object} ipc - The DashboardIPC bridge.
- * @param {object} callbacks - What the dialog leads to.
+ * @param {object} callbacks - What the dialog needs from the page.
  * @param {(opener: HTMLElement) => void} callbacks.restoreFocus - Moves focus
  *   to the control that opened the dialog, or near it when it has gone.
+ * @param {(handle: string) => boolean} callbacks.isListed - Whether a terminal exists.
+ * @param {(text: string) => void} callbacks.notify - Reports a failure when
+ *   the dialog can't show it.
  * @returns {{open: Function, onDone: Function, onTerminalsChanged: Function} | null}
  *     The function that asks about an agent, and the handlers for the
  *     `end-done` event and a changed list of terminals, or `null` without the
  *     bridge or markup.
  */
-export function initEnd(ipc, { restoreFocus }) {
+export function initEnd(ipc, { restoreFocus, isListed, notify }) {
     const parts = findParts('end', ['dialog', 'message', 'error', 'outcome', 'cancel', 'run']);
     if (!ipc?.end_agent || !parts) return null;
     const { dialog, message, error, outcome, cancel, run } = parts;
 
     // The agent asked about: its handle, name, workspace, and opener.
     let target = null;
-    let running = false;
+    // The agents being ended, by handle.
+    const running = new Map();
 
-    const setRunning = (value) => {
-        running = value;
-        run.disabled = value;
-        cancel.disabled = value;
-        outcome.textContent = value ? `Ending ${target.agent}…` : '';
+    const refresh = () => {
+        const isRunning = running.has(target.handle);
+        run.disabled = isRunning;
+        cancel.textContent = isRunning ? 'Close' : 'Cancel';
+        outcome.textContent = isRunning ? `Ending ${target.agent}…` : '';
     };
 
-    const fail = (failure) => {
-        setRunning(false);
+    const show = (agent, failure = '') => {
+        target = agent;
+        message.textContent = `End ${agent.agent} in ${agent.workspace}? This stops the agent and closes its terminal.`;
+        error.textContent = '';
+        refresh();
         openDialog(dialog);
+        // Set once the alert is shown, so it is announced.
         error.textContent = failure;
         cancel.focus();
     };
 
+    const finish = (agent, failure) => {
+        running.delete(agent.handle);
+        const isShown = isOpen(dialog) && target.handle === agent.handle;
+        const listed = isListed(agent.handle);
+        if (failure !== null && listed && isShown) {
+            show(target, failure);
+            return;
+        }
+        if (isShown) closeDialog(dialog);
+        if (failure === null) return;
+        if (!listed || isAnyDialogOpen()) {
+            notify(`Could not end ${agent.agent} in ${agent.workspace}: ${failure}`);
+            return;
+        }
+        // The user has moved on, so focus returns to where it is now.
+        const active = document.activeElement;
+        show({ ...agent, opener: active && active !== document.body ? active : agent.opener }, failure);
+    };
+
     cancel.addEventListener('click', () => closeDialog(dialog));
-    holdWhileRunning(dialog, () => running, () => restoreFocus(target.opener));
+    dialog.addEventListener('close', () => {
+        // The event is queued, so the dialog may be open again.
+        if (!isOpen(dialog)) restoreFocus(target.opener);
+    });
 
     run.addEventListener('click', async () => {
-        if (running) return;
-        const { handle } = target;
+        const agent = target;
+        if (running.has(agent.handle)) return;
+        running.set(agent.handle, agent);
         error.textContent = '';
-        setRunning(true);
-        const result = await request(() => ipc.end_agent(handle), 'Could not end the agent');
+        refresh();
+        // The focused button is now disabled.
+        cancel.focus();
+        const result = await request(() => ipc.end_agent(agent.handle), 'Could not end the agent');
         // On success, end-done tells the outcome. A refusal has none.
-        if (!result.ok) fail(result.error);
+        if (!result.ok && running.get(agent.handle) === agent) finish(agent, result.error);
     });
 
     return {
         /**
-         * Asks whether to end an agent.
+         * Asks whether to end an agent, or shows that it is being ended.
          * @param {{handle: string, agent: string, workspace: string, opener: HTMLElement}} agent -
          *   The agent, and the control to focus again.
          */
-        open(agent) {
-            target = agent;
-            error.textContent = '';
-            message.textContent = `End ${agent.agent} in ${agent.workspace}? This stops the agent and closes its terminal.`;
-            openDialog(dialog);
-            cancel.focus();
-        },
+        open: (agent) => show(agent),
         onDone: ({ ok, handle, error: failure }) => {
-            if (!running || handle !== target.handle) return;
-            if (!ok) {
-                fail(failure);
-                return;
-            }
-            setRunning(false);
-            closeDialog(dialog);
+            const agent = running.get(handle);
+            if (agent) finish(agent, ok ? null : failure);
         },
-        /**
-         * Closes the question about an agent that has exited by itself.
-         * @param {(handle: string) => boolean} isListed - Whether a terminal exists.
-         */
-        onTerminalsChanged(isListed) {
-            if (isOpen(dialog) && !running && !isListed(target.handle)) closeDialog(dialog);
+        /** Closes the question about an agent that has exited by itself. */
+        onTerminalsChanged() {
+            if (isOpen(dialog) && !running.has(target.handle) && !isListed(target.handle)) closeDialog(dialog);
         },
     };
 }

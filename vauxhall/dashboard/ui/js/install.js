@@ -8,8 +8,9 @@
  * @description The Install Hooks dialog: pick a directory, choose its agents, and follow the installer's log.
  */
 
-import { closeDialog, openDialog } from './dialog.js';
+import { closeDialog, holdWhileRunning, isOpen, openDialog } from './dialog.js';
 import { element } from './dom.js';
+import { request } from './ipc.js';
 
 /**
  * Returns whether an agent starts ticked: found in the directory without hooks.
@@ -89,13 +90,7 @@ export function initInstall(ipc) {
      * @returns {Promise<boolean>} Whether a directory was chosen.
      */
     const choose = async (errorTarget) => {
-        let result;
-        try {
-            result = JSON.parse(await ipc.select_install_directory());
-        } catch (err) {
-            console.error('Failed to choose an install directory:', err);
-            result = { ok: false, error: 'Could not choose a directory' };
-        }
+        const result = await request(() => ipc.select_install_directory(), 'Could not choose a directory');
         if (!result.ok) {
             if (result.error && errorTarget) errorTarget.textContent = result.error;
             return false;
@@ -117,14 +112,7 @@ export function initInstall(ipc) {
     another.addEventListener('click', () => choose(error));
     close.addEventListener('click', () => closeDialog(dialog));
     list.addEventListener('change', refreshControls);
-    // A closed dialog would leave a running install with no visible owner.
-    // Chromium can let a repeated Escape through despite preventDefault, so a
-    // close during an install opens the dialog again.
-    dialog.addEventListener('cancel', (event) => { if (running) event.preventDefault(); });
-    dialog.addEventListener('close', () => {
-        if (running) openDialog(dialog);
-        else button.focus();
-    });
+    holdWhileRunning(dialog, () => running, () => button.focus());
 
     run.addEventListener('click', async () => {
         const agents = checkboxes().filter(box => box.checked).map(box => box.value);
@@ -134,13 +122,7 @@ export function initInstall(ipc) {
         log.textContent = '';
         outcome.textContent = 'Installing…';
         refreshControls();
-        let result;
-        try {
-            result = JSON.parse(await ipc.install_hooks(JSON.stringify({ path, agents })));
-        } catch (err) {
-            console.error('Failed to start the hook install:', err);
-            result = { ok: false, error: 'The install could not start' };
-        }
+        const result = await request(() => ipc.install_hooks(JSON.stringify({ path, agents })), 'The install could not start');
         // On success, install-done ends the run; it may arrive before this reply.
         if (!result.ok) {
             running = false;
@@ -170,7 +152,7 @@ export function initInstall(ipc) {
                     console.error('Failed to detect agents:', err);
                 }
             }
-            if (dialog.open || dialog.hasAttribute('open')) close.focus();
+            if (isOpen(dialog)) close.focus();
         },
     };
 }

@@ -13,7 +13,7 @@ import { agentKey, agents } from '../../../vauxhall/dashboard/ui/js/state.js';
 import { createCard, updateCard } from '../../../vauxhall/dashboard/ui/js/card.js';
 import { sortGrid } from '../../../vauxhall/dashboard/ui/js/grid.js';
 
-import { bootDashboard } from './helpers.js';
+import { bootDashboard, bootTerminals, LINKED, LINKED_EVENT, LINKED_KEY, PLACEHOLDER_KEY, TERMINAL } from './helpers.js';
 
 const IDENTITY = { agent: 'Codex', workspace: '/home/user/project', session_id: 'session-1' };
 
@@ -404,3 +404,126 @@ for (const [dialogId, openerSelector] of [['history-modal', '.agent-workspace'],
         assert.deepEqual(focused, ['grid']);
     });
 }
+
+test('the New agent dialog focuses the selected agent, and Escape returns focus to its button', async (t) => {
+    const page = await bootTerminals(t, []);
+    await page.click('new-agent-btn');
+    // The second of the three; the browser would focus the first.
+    assert.equal(page.focused().id, 'launch-agent-codex');
+
+    page.escape('launch-dialog');
+
+    assert.equal(page.isOpen('launch-dialog'), false);
+    assert.equal(page.focused().id, 'new-agent-btn');
+});
+
+test('Cancel in the New agent dialog, and a cancelled picker, return focus to its button', async (t) => {
+    const replies = [{ ok: true, path: '/w', agents: [] }, { ok: false }];
+    const page = await bootTerminals(t, [], { select_install_directory: async () => JSON.stringify(replies.shift()) });
+    for (const open of [true, false]) {
+        page.$('agent-grid').focus();
+        await page.click('new-agent-btn');
+        assert.equal(page.isOpen('launch-dialog'), open);
+        if (open) await page.click('launch-cancel');
+        assert.equal(page.focused().id, 'new-agent-btn');
+    }
+});
+
+test('Escape can\'t close the New agent dialog while the agent starts', async (t) => {
+    const page = await bootTerminals(t, []);
+    await page.click('new-agent-btn');
+    await page.click('launch-run');
+
+    page.escape('launch-dialog');
+    assert.ok(page.isOpen('launch-dialog'));
+    page.escape('launch-dialog', { repeated: true });
+    assert.ok(page.isOpen('launch-dialog'));
+
+    page.listeners['launch-done']({ ok: false, handle: null, error: 'tmux failed' });
+    assert.equal(page.focused().id, 'launch-run');
+    page.escape('launch-dialog');
+    assert.equal(page.isOpen('launch-dialog'), false);
+});
+
+test('closing a launched agent\'s terminal returns focus to New agent…', async (t) => {
+    const page = await bootTerminals(t, []);
+    await page.click('new-agent-btn');
+    await page.click('launch-run');
+    page.listeners['terminals-changed']([TERMINAL]);
+    page.listeners['launch-done']({ ok: true, handle: 'h1', error: null });
+
+    assert.equal(page.isOpen('launch-dialog'), false);
+    assert.ok(page.isOpen('history-modal'));
+    assert.equal(page.$('modal-terminal-tab').getAttribute('aria-selected'), 'true');
+    page.document.querySelector('.close-btn').click();
+    assert.equal(page.focused().id, 'new-agent-btn');
+});
+
+test('the End agent dialog starts on Cancel, and Escape returns focus to the menu button', async (t) => {
+    const page = await bootTerminals(t, [LINKED]);
+    page.listeners['agent-update'](LINKED_EVENT);
+    page.openMenu(LINKED_KEY);
+    await page.click('card-menu-end');
+    assert.equal(page.isOpen('card-menu-modal'), false);
+    assert.equal(page.$('end-message').textContent, 'End Claude Code in /w/sub? This stops the agent and closes its terminal.');
+    assert.equal(page.focused().id, 'end-cancel');
+
+    page.escape('end-dialog');
+
+    assert.equal(page.focused(), agents[LINKED_KEY].querySelector('.menu-icon'));
+    assert.deepEqual(page.ended, []);
+});
+
+test('Escape closes the End agent dialog while the end runs, and a later failure returns focus where it was', async (t) => {
+    const page = await bootTerminals(t, [LINKED]);
+    page.listeners['agent-update'](LINKED_EVENT);
+    page.openMenu(LINKED_KEY);
+    await page.click('card-menu-end');
+    await page.click('end-run');
+    assert.equal(page.focused().id, 'end-cancel');
+    page.escape('end-dialog');
+    assert.equal(page.isOpen('end-dialog'), false);
+    page.$('search-input').focus();
+
+    page.listeners['end-done']({ ok: false, handle: 'h1', error: 'The registry is locked' });
+
+    assert.ok(page.isOpen('end-dialog'));
+    assert.equal(page.$('end-error').textContent, 'The registry is locked');
+    assert.equal(page.focused().id, 'end-cancel');
+    page.escape('end-dialog');
+    assert.equal(page.focused().id, 'search-input');
+});
+
+for (const [name, list, key] of [['linked card', LINKED, LINKED_KEY], ['placeholder', TERMINAL, PLACEHOLDER_KEY]]) {
+    test(`ending the agent of a ${name} leaves focus on something visible`, async (t) => {
+        const page = await bootTerminals(t, [list]);
+        if (key === LINKED_KEY) page.listeners['agent-update'](LINKED_EVENT);
+        page.openMenu(key);
+        await page.click('card-menu-end');
+        await page.click('end-run');
+        page.listeners['terminals-changed']([]);
+        assert.ok(page.isOpen('end-dialog'));
+        page.listeners['end-done']({ ok: true, handle: 'h1', error: null });
+
+        assert.deepEqual(page.ended, ['h1']);
+        assert.equal(page.isOpen('end-dialog'), false);
+        const expected = key === LINKED_KEY ? agents[key].querySelector('.menu-icon') : page.$('agent-grid');
+        assert.equal(page.focused(), expected);
+    });
+}
+
+test('focus moves to Close when End agent… is hidden while it has focus', async (t) => {
+    const page = await bootTerminals(t, [LINKED]);
+    page.listeners['agent-update'](LINKED_EVENT);
+    page.openMenu(LINKED_KEY);
+    page.$('card-menu-denylist').focus();
+    page.listeners['terminals-changed']([]);
+    assert.equal(page.focused().id, 'card-menu-denylist');
+
+    page.listeners['terminals-changed']([LINKED]);
+    page.$('card-menu-end').focus();
+    page.listeners['terminals-changed']([]);
+
+    assert.equal(page.$('card-menu-end').hidden, true);
+    assert.equal(page.focused().id, 'card-menu-close');
+});

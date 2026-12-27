@@ -8,7 +8,7 @@
 
 import { parseHTML } from 'linkedom';
 
-import { clearAgents } from '../../../vauxhall/dashboard/ui/js/state.js';
+import { agentKey, agents, clearAgents } from '../../../vauxhall/dashboard/ui/js/state.js';
 // xterm.js reads the browser's globals while it loads, and a test's window is
 // too small for that. Loaded here, before any test has one, it stays loaded.
 import '../../../vauxhall/dashboard/ui/vendor/xterm.js';
@@ -176,6 +176,89 @@ export async function bootDashboard(t, ipcOverrides = {}, { pyloidLate = false }
     await new Promise((resolve) => setImmediate(resolve));
 
     return { document, clipboard, listeners, window, pyloid, intervals };
+}
+
+/** Agents of a directory, as `detect_agents` lists them. Only the second has hooks. */
+export const INSTALLABLE = [
+    { agent: 'claude', name: 'Claude Code', detected: true, installed: false, error: null },
+    { agent: 'codex', name: 'Codex', detected: true, installed: true, error: null },
+    { agent: 'gemini', name: 'Gemini', detected: false, installed: false, error: 'Bad JSON' },
+];
+
+/** The directory picker's reply. */
+export const CHOSEN = { ok: true, path: '/work/a', agents: INSTALLABLE };
+
+/** A terminal without a card, the same one linked, and the linked card's telemetry. */
+export const TERMINAL = { handle: 'h1', agent: 'claude', name: 'Claude Code', workspace: '/w', card: null };
+export const LINKED = { ...TERMINAL, card: ['Claude Code', 's1'] };
+export const LINKED_EVENT = { schema_version: 1, agent: 'Claude Code', workspace: '/w/sub', session_id: 's1', state: 'Acting', details: {} };
+export const LINKED_KEY = agentKey(LINKED_EVENT);
+export const PLACEHOLDER_KEY = agentKey({ agent: 'Claude Code', session_id: 'terminal:h1' });
+
+/**
+ * Follows focus, which linkedom doesn't.
+ * @param {import('node:test').TestContext} t - The test context.
+ * @param {Document} document - The dashboard document.
+ * @returns {() => HTMLElement} Returns the element focused last.
+ */
+export function trackFocus(t, document) {
+    let active = document.body;
+    let owner = document.createElement('button');
+    while (!Object.hasOwn(owner, 'focus')) owner = Object.getPrototypeOf(owner);
+    t.mock.method(owner, 'focus', function focus() { active = this; });
+    Object.defineProperty(document, 'activeElement', { get: () => active, configurable: true });
+    return () => active;
+}
+
+/**
+ * Starts the dashboard with launched terminals and a bridge that can launch
+ * and end agents. Opening a terminal waits forever.
+ * @param {import('node:test').TestContext} t - The test context.
+ * @param {object[]} terminals - The terminals the backend has.
+ * @param {object} [overrides] - Replaced bridge methods.
+ * @returns {Promise<object>} The booted dashboard, the ended handles, the
+ *     focused element, and page helpers.
+ */
+export async function bootTerminals(t, terminals, overrides = {}) {
+    const ended = [];
+    const page = await bootDashboard(t, {
+        get_terminals: async () => JSON.stringify({ unavailable: null, terminals }),
+        open_terminal: () => new Promise(() => {}),
+        select_install_directory: async () => JSON.stringify(CHOSEN),
+        launch_agent: async () => JSON.stringify({ ok: true }),
+        end_agent: async (handle) => {
+            ended.push(handle);
+            return JSON.stringify({ ok: true });
+        },
+        ...overrides,
+    });
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    await settle();
+    const $ = (id) => page.document.getElementById(id);
+    return {
+        ...page, ended, $,
+        focused: trackFocus(t, page.document),
+        isOpen: (id) => $(id).hasAttribute('open'),
+        openMenu: (key) => agents[key].querySelector('.menu-icon').click(),
+        async click(id) {
+            $(id).click();
+            await settle();
+        },
+        /**
+         * Presses Escape in a dialog, which closes it unless that is prevented.
+         * @param {string} id - The dialog's ID.
+         * @param {object} [options] - How Chromium behaves.
+         * @param {boolean} [options.repeated] - Close it even if prevented, as
+         *     Chromium may for a repeated Escape.
+         */
+        escape(id, { repeated = false } = {}) {
+            const cancel = new page.window.Event('cancel', { cancelable: true });
+            $(id).dispatchEvent(cancel);
+            if (cancel.defaultPrevented && !repeated) return;
+            $(id).removeAttribute('open');
+            $(id).dispatchEvent(new page.window.Event('close'));
+        },
+    };
 }
 
 /**

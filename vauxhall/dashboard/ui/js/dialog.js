@@ -37,3 +37,33 @@ export function closeDialog(dialog) {
         dialog.dispatchEvent(new DialogEvent('close'));
     }
 }
+
+/**
+ * Returns whether a dialog is open.
+ * @param {HTMLDialogElement} dialog - The dialog.
+ * @returns {boolean} Whether it is open.
+ */
+export const isOpen = (dialog) => dialog.hasAttribute('open');
+
+/**
+ * Returns whether any of the page's dialogs is open.
+ * @returns {boolean} Whether one is open.
+ */
+export const isAnyDialogOpen = () => document.querySelector('dialog[open]') !== null;
+
+/**
+ * Keeps a dialog open while its request runs, so the outcome has a place to
+ * show. Chromium can let a repeated Escape through despite preventDefault, so
+ * a close during a request opens the dialog again.
+ * @param {HTMLDialogElement} dialog - The dialog.
+ * @param {() => boolean} isRunning - Whether a request runs.
+ * @param {() => void} onClosed - Called when the dialog has closed.
+ */
+export function holdWhileRunning(dialog, isRunning, onClosed) {
+    dialog.addEventListener('cancel', (event) => { if (isRunning()) event.preventDefault(); });
+    dialog.addEventListener('close', () => {
+        if (isRunning()) openDialog(dialog);
+        // The event is queued, so the dialog may be open again.
+        else if (!isOpen(dialog)) onClosed();
+    });
+}

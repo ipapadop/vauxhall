@@ -8,19 +8,13 @@ import { test } from 'node:test';
 import { Event as DOMEvent, parseHTML } from 'linkedom';
 
 import { initEnd, initLaunch } from '../../../vauxhall/dashboard/ui/js/launch.js';
-import { agentKey, agents } from '../../../vauxhall/dashboard/ui/js/state.js';
+import { agents } from '../../../vauxhall/dashboard/ui/js/state.js';
 
-import { bootDashboard } from './helpers.js';
+import { bootTerminals, CHOSEN, INSTALLABLE as AGENTS, LINKED, LINKED_EVENT, LINKED_KEY, PLACEHOLDER_KEY, TERMINAL } from './helpers.js';
 
 const INDEX = readFileSync(new URL('../../../vauxhall/dashboard/ui/index.html', import.meta.url), 'utf8');
 const NO_HOOKS = 'no hooks: no activity will be shown';
-const AGENTS = [
-    { agent: 'claude', name: 'Claude Code', detected: true, installed: false, error: null },
-    { agent: 'codex', name: 'Codex', detected: true, installed: true, error: null },
-    { agent: 'gemini', name: 'Gemini', detected: false, installed: false, error: 'Bad JSON' },
-];
-const CHOSEN = { ok: true, path: '/work/a', agents: AGENTS };
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * Loads the real page, and builds a bridge whose replies are scripted.
@@ -71,37 +65,24 @@ function setup(t, replies) {
  * @param {import('node:test').TestContext} t - The test context.
  * @param {object} [replies] - Replaced bridge replies.
  * @param {string | null} [unavailable] - Why terminals are unavailable.
- * @returns {Promise<object>} The page helpers, the handlers, and the opened terminals.
+ * @returns {Promise<object>} The page helpers, the handlers, the opened terminals, and the notices.
  */
 async function openLaunch(t, replies = {}, unavailable = null) {
     const page = setup(t, { select_install_directory: CHOSEN, launch_agent: { ok: true }, ...replies });
     const opened = [];
-    const launch = initLaunch(page.ipc, { openTerminal: (...args) => opened.push(args) });
+    const notices = [];
+    const launch = initLaunch(page.ipc, { openTerminal: (...args) => opened.push(args), notify: (text) => notices.push(text) });
     launch.setUnavailable(unavailable);
     await page.click('new-agent-btn');
     const radios = () => [...page.document.querySelectorAll('#launch-agents input')];
     return {
-        ...page, launch, opened, radios,
+        ...page, launch, opened, notices, radios,
         choose(key) {
             // linkedom doesn't uncheck the group's other buttons.
             for (const radio of radios()) radio.checked = radio.value === key;
             page.$('launch-agents').dispatchEvent(new Event('change'));
         },
     };
-}
-
-/**
- * Wires the End agent dialog and opens it.
- * @param {import('node:test').TestContext} t - The test context.
- * @param {object} [replies] - Replaced bridge replies.
- * @returns {object} The page helpers, the handlers, and the controls to focus again.
- */
-function openEnd(t, replies = {}) {
-    const page = setup(t, { end_agent: { ok: true }, ...replies });
-    const restored = [];
-    const end = initEnd(page.ipc, { restoreFocus: (opener) => restored.push(opener) });
-    end.open({ handle: 'h1', agent: 'Codex', workspace: '/w/<b>x</b>', opener: 'menu' });
-    return { ...page, end, restored };
 }
 
 test('the dialogs do nothing without the bridge or their markup', (t) => {
@@ -159,27 +140,27 @@ test('the directory and agent names are shown as text', async (t) => {
 });
 
 test('a cancelled picker opens nothing and returns focus to the button', async (t) => {
-    const { isOpen, focused, $ } = await openLaunch(t, { select_install_directory: { ok: false } });
+    const { isOpen, focused, notices } = await openLaunch(t, { select_install_directory: { ok: false } });
 
     assert.equal(isOpen('launch-dialog'), false);
-    assert.equal($('js-status').textContent, 'Connecting...');
+    assert.deepEqual(notices, []);
     assert.deepEqual(focused, ['new-agent-btn']);
 });
 
-test('a picker error is shown in the status line', async (t) => {
+test('a picker error is reported in the status line', async (t) => {
     const errors = t.mock.method(console, 'error', () => {});
     const replies = [{ ok: false, error: 'No picker' }];
-    const { isOpen, click, $ } = await openLaunch(t, {
+    const { isOpen, click, notices } = await openLaunch(t, {
         select_install_directory: () => {
             if (!replies.length) throw new Error('bridge gone');
             return replies.shift();
         },
     });
     assert.equal(isOpen('launch-dialog'), false);
-    assert.equal($('js-status').textContent, 'No picker');
+    assert.deepEqual(notices, ['No picker']);
 
     await click('new-agent-btn');
-    assert.equal($('js-status').textContent, 'Could not choose a directory');
+    assert.deepEqual(notices, ['No picker', 'Could not choose a directory']);
     assert.equal(errors.mock.callCount(), 1);
 });
 
@@ -318,30 +299,47 @@ test('when terminals are unavailable, the dialog says why without the picker', a
     assert.equal($('launch-run').disabled, false);
 });
 
-test('cancelling the New agent dialog returns focus to its button', async (t) => {
-    const { click, focused, isOpen } = await openLaunch(t);
+const FIRST = { handle: 'h1', agent: 'Codex', workspace: '/w/<b>x</b>', opener: 'menu' };
+const SECOND = { handle: 'h2', agent: 'Gemini', workspace: '/other', opener: 'other menu' };
 
-    await click('launch-cancel');
+/**
+ * Wires the End agent dialog and opens it.
+ * @param {import('node:test').TestContext} t - The test context.
+ * @param {object} [replies] - Replaced bridge replies.
+ * @returns {object} The page helpers, the handlers, the listed handles, the
+ *     controls to focus again, and the notices.
+ */
+function openEnd(t, replies = {}) {
+    const page = setup(t, { end_agent: { ok: true }, ...replies });
+    const restored = [];
+    const notices = [];
+    const listed = new Set(['h1', 'h2']);
+    const end = initEnd(page.ipc, {
+        restoreFocus: (opener) => restored.push(opener),
+        isListed: (handle) => listed.has(handle),
+        notify: (text) => notices.push(text),
+    });
+    end.open(FIRST);
+    return { ...page, end, listed, restored, notices };
+}
 
-    assert.equal(isOpen('launch-dialog'), false);
-    assert.deepEqual(focused, ['new-agent-btn']);
-});
+const failed = (handle, error = 'The registry is locked') => ({ ok: false, handle, error });
+const ended = (handle) => ({ ok: true, handle, error: null });
 
-test('End agent… asks first, with focus on Cancel', async (t) => {
-    const { called, click, focused, isOpen, restored, $ } = openEnd(t);
+test('End agent… asks first', async (t) => {
+    const { called, click, isOpen, restored, $ } = openEnd(t);
 
     assert.ok(isOpen('end-dialog'));
     assert.equal($('end-message').textContent, 'End Codex in /w/<b>x</b>? This stops the agent and closes its terminal.');
-    assert.deepEqual(focused, ['end-cancel']);
+    assert.equal($('end-cancel').textContent, 'Cancel');
     await click('end-cancel');
     assert.equal(isOpen('end-dialog'), false);
     assert.deepEqual(restored, ['menu']);
     assert.deepEqual(called('end_agent'), []);
 });
 
-test('End agent ends it once and locks the dialog until its own end-done', async (t) => {
-    const { end, called, click, escape, forceClose, isOpen, restored, $ } = openEnd(t);
-    assert.equal(escape('end-dialog'), false);
+test('End agent ends it once, and closes on its own end-done', async (t) => {
+    const { end, listed, called, click, isOpen, restored, $ } = openEnd(t);
 
     await click('end-run');
     await click('end-run');
@@ -349,16 +347,15 @@ test('End agent ends it once and locks the dialog until its own end-done', async
     assert.deepEqual(called('end_agent'), [['h1']]);
     assert.equal($('end-outcome').textContent, 'Ending Codex…');
     assert.equal($('end-run').disabled, true);
-    assert.equal($('end-cancel').disabled, true);
-    assert.equal(escape('end-dialog'), true);
-    forceClose('end-dialog');
+    assert.equal($('end-cancel').disabled, false);
+    assert.equal($('end-cancel').textContent, 'Close');
     // The terminal leaves the list before end-done, which tells the outcome.
-    end.onTerminalsChanged(() => false);
-    end.onDone({ ok: true, handle: 'other', error: null });
+    listed.delete('h1');
+    end.onTerminalsChanged();
+    end.onDone(ended('other'));
     assert.ok(isOpen('end-dialog'));
-    assert.deepEqual(restored, []);
 
-    end.onDone({ ok: true, handle: 'h1', error: null });
+    end.onDone(ended('h1'));
     assert.equal(isOpen('end-dialog'), false);
     assert.deepEqual(restored, ['menu']);
 });
@@ -366,18 +363,19 @@ test('End agent ends it once and locks the dialog until its own end-done', async
 test('a failed end shows its error and can be tried again', async (t) => {
     const errors = t.mock.method(console, 'error', () => {});
     const replies = [{ ok: true }, { ok: false, error: 'No such terminal' }];
-    const { end, click, focused, isOpen, $ } = openEnd(t, {
+    const { end, click, isOpen, $ } = openEnd(t, {
         end_agent: () => {
             if (!replies.length) throw new Error('bridge gone');
             return replies.shift();
         },
     });
     await click('end-run');
-    end.onDone({ ok: false, handle: 'h1', error: 'The registry is locked' });
+    end.onDone(failed('h1'));
     assert.ok(isOpen('end-dialog'));
     assert.equal($('end-error').textContent, 'The registry is locked');
     assert.equal($('end-outcome').textContent, '');
-    assert.equal(focused.at(-1), 'end-cancel');
+    assert.equal($('end-run').disabled, false);
+    assert.equal($('end-cancel').textContent, 'Cancel');
 
     await click('end-run');
     assert.equal($('end-error').textContent, 'No such terminal');
@@ -385,61 +383,118 @@ test('a failed end shows its error and can be tried again', async (t) => {
     assert.equal($('end-error').textContent, 'Could not end the agent');
     assert.equal(errors.mock.callCount(), 1);
 
-    end.open({ handle: 'h2', agent: 'Codex', workspace: '/w', opener: null });
+    end.open(SECOND);
     assert.equal($('end-error').textContent, '');
 });
 
-test('the question goes when the agent exits by itself', (t) => {
-    const { end, isOpen } = openEnd(t);
+test('an end goes on after its dialog closes, and a second one stays blocked', async (t) => {
+    const { end, called, click, isOpen, notices, $ } = openEnd(t);
+    await click('end-run');
+    await click('end-cancel');
+    assert.equal(isOpen('end-dialog'), false);
 
-    end.onTerminalsChanged((handle) => handle === 'h1');
+    end.open(FIRST);
+    assert.equal($('end-outcome').textContent, 'Ending Codex…');
+    assert.equal($('end-run').disabled, true);
+    await click('end-run');
+    assert.deepEqual(called('end_agent'), [['h1']]);
+    await click('end-cancel');
+
+    end.onDone(ended('h1'));
+    assert.equal(isOpen('end-dialog'), false);
+    assert.deepEqual(notices, []);
+    end.open(FIRST);
+    assert.equal($('end-run').disabled, false);
+});
+
+test('an end that fails after its dialog closed opens it again with the error', async (t) => {
+    const { end, click, isOpen, notices, restored, $ } = openEnd(t);
+    await click('end-run');
+    await click('end-cancel');
+
+    end.onDone(failed('h1'));
+
     assert.ok(isOpen('end-dialog'));
-    end.onTerminalsChanged(() => false);
+    assert.match($('end-message').textContent, /^End Codex in/);
+    assert.equal($('end-error').textContent, 'The registry is locked');
+    assert.equal($('end-run').disabled, false);
+    assert.deepEqual(notices, []);
+    await click('end-cancel');
+    assert.deepEqual(restored, ['menu', 'menu']);
+});
+
+test('a refusal after the dialog closed opens it again too', async (t) => {
+    let reply;
+    const { click, isOpen, $ } = openEnd(t, { end_agent: () => new Promise((resolve) => { reply = resolve; }) });
+    await click('end-run');
+    await click('end-cancel');
+
+    reply({ ok: false, error: 'No such terminal' });
+    await settle();
+
+    assert.ok(isOpen('end-dialog'));
+    assert.equal($('end-error').textContent, 'No such terminal');
+});
+
+test('an end that fails while another dialog is open is reported in the status line', async (t) => {
+    const { end, click, isOpen, notices, $ } = openEnd(t);
+    await click('end-run');
+    await click('end-cancel');
+    $('settings-dialog').setAttribute('open', '');
+
+    end.onDone(failed('h1'));
+
+    assert.equal(isOpen('end-dialog'), false);
+    assert.deepEqual(notices, ['Could not end Codex in /w/<b>x</b>: The registry is locked']);
+});
+
+test('ends of two agents keep their outcomes apart', async (t) => {
+    const { end, called, click, isOpen, notices, $ } = openEnd(t);
+    await click('end-run');
+    await click('end-cancel');
+    end.open(SECOND);
+    assert.equal($('end-run').disabled, false);
+    assert.equal($('end-outcome').textContent, '');
+    await click('end-run');
+    assert.deepEqual(called('end_agent'), [['h1'], ['h2']]);
+
+    end.onDone(failed('h1'));
+    assert.deepEqual(notices, ['Could not end Codex in /w/<b>x</b>: The registry is locked']);
+    assert.match($('end-message').textContent, /^End Gemini in/);
+    assert.equal($('end-error').textContent, '');
+    assert.equal($('end-outcome').textContent, 'Ending Gemini…');
+
+    end.onDone(ended('h2'));
     assert.equal(isOpen('end-dialog'), false);
 });
 
-const TERMINAL = { handle: 'h1', agent: 'claude', name: 'Claude Code', workspace: '/w', card: null };
-const LINKED = { ...TERMINAL, card: ['Claude Code', 's1'] };
-const PLACEHOLDER = agentKey({ agent: 'Claude Code', session_id: 'terminal:h1' });
-const KEY = agentKey({ agent: 'Claude Code', session_id: 's1' });
-const EVENT = { schema_version: 1, agent: 'Claude Code', workspace: '/w/sub', session_id: 's1', state: 'Acting', details: {} };
+test('a failed end of a terminal that has left the list is reported in the status line', async (t) => {
+    const { end, listed, click, isOpen, notices } = openEnd(t);
+    await click('end-run');
+    listed.delete('h1');
+    end.onTerminalsChanged();
 
-/**
- * Boots the dashboard with terminals and records where focus goes.
- * @param {import('node:test').TestContext} t - The test context.
- * @param {object[]} terminals - The terminals the backend has.
- * @param {object} [overrides] - Replaced bridge methods.
- * @returns {Promise<object>} The booted dashboard with its calls and focus.
- */
-async function boot(t, terminals, overrides = {}) {
-    const ended = [];
-    const page = await bootDashboard(t, {
-        get_terminals: async () => JSON.stringify({ unavailable: null, terminals }),
-        open_terminal: () => new Promise(() => {}),
-        select_install_directory: async () => JSON.stringify(CHOSEN),
-        launch_agent: async () => JSON.stringify({ ok: true }),
-        end_agent: async (handle) => {
-            ended.push(handle);
-            return JSON.stringify({ ok: true });
-        },
-        ...overrides,
-    });
-    await settle();
-    const focused = [];
-    const $ = (id) => page.document.getElementById(id);
-    $('agent-grid').focus = () => focused.push('grid');
-    const openMenu = (key) => {
-        const menu = agents[key].querySelector('.menu-icon');
-        menu.focus = () => focused.push('menu');
-        menu.click();
-    };
-    return { ...page, ended, focused, openMenu, $, isOpen: (id) => $(id).hasAttribute('open') };
-}
+    end.onDone(failed('h1'));
+
+    // The next change would close a question about a terminal that has gone.
+    assert.equal(isOpen('end-dialog'), false);
+    assert.equal(notices.length, 1);
+});
+
+test('the question goes when the agent exits by itself', (t) => {
+    const { end, listed, isOpen } = openEnd(t);
+
+    end.onTerminalsChanged();
+    assert.ok(isOpen('end-dialog'));
+    listed.delete('h1');
+    end.onTerminalsChanged();
+    assert.equal(isOpen('end-dialog'), false);
+});
 
 test('the menu offers End agent… only on cards with a terminal', async (t) => {
-    const { listeners, openMenu, $ } = await boot(t, []);
-    listeners['agent-update'](EVENT);
-    openMenu(KEY);
+    const { listeners, openMenu, $ } = await bootTerminals(t, []);
+    listeners['agent-update'](LINKED_EVENT);
+    openMenu(LINKED_KEY);
     assert.equal($('card-menu-end').hidden, true);
 
     // A link or an exit while the menu is open shows in it.
@@ -449,75 +504,18 @@ test('the menu offers End agent… only on cards with a terminal', async (t) => 
     assert.equal($('card-menu-end').hidden, true);
 });
 
-test('ending a linked card\'s agent returns focus to its menu button', async (t) => {
-    const { listeners, ended, focused, isOpen, openMenu, $ } = await boot(t, [LINKED]);
-    listeners['agent-update'](EVENT);
-    openMenu(KEY);
-    $('card-menu-end').click();
-    assert.equal(isOpen('card-menu-modal'), false);
-    assert.equal($('end-message').textContent, 'End Claude Code in /w/sub? This stops the agent and closes its terminal.');
-    focused.length = 0;
-
-    $('end-run').click();
-    await settle();
-    listeners['terminals-changed']([]);
-    listeners['end-done']({ ok: true, handle: 'h1', error: null });
-
-    assert.deepEqual(ended, ['h1']);
-    assert.equal(isOpen('end-dialog'), false);
-    assert.ok(KEY in agents);
-    assert.deepEqual(focused, ['menu']);
-});
-
-test('ending a placeholder\'s agent moves focus to the grid', async (t) => {
-    const { listeners, focused, isOpen, openMenu, $ } = await boot(t, [TERMINAL]);
-    openMenu(PLACEHOLDER);
-    $('card-menu-end').click();
-    focused.length = 0;
-
-    $('end-run').click();
-    await settle();
-    listeners['terminals-changed']([]);
-    assert.ok(isOpen('end-dialog'));
-    listeners['end-done']({ ok: true, handle: 'h1', error: null });
-
-    assert.equal(isOpen('end-dialog'), false);
-    assert.equal(PLACEHOLDER in agents, false);
-    assert.deepEqual(focused, ['grid']);
-});
-
 test('the End agent dialog closes when its agent exits by itself', async (t) => {
-    const { listeners, isOpen, openMenu, $ } = await boot(t, [TERMINAL]);
-    openMenu(PLACEHOLDER);
+    const { listeners, isOpen, openMenu, $ } = await bootTerminals(t, [TERMINAL]);
+    openMenu(PLACEHOLDER_KEY);
     $('card-menu-end').click();
 
     listeners['terminals-changed']([]);
 
     assert.equal(isOpen('end-dialog'), false);
-});
-
-test('a launched agent\'s terminal opens in the pane, which returns focus to New agent…', async (t) => {
-    const { document, listeners, isOpen, $ } = await boot(t, []);
-    const focused = [];
-    $('new-agent-btn').focus = () => focused.push('new-agent-btn');
-    $('new-agent-btn').click();
-    await settle();
-    $('launch-run').click();
-    await settle();
-
-    listeners['terminals-changed']([TERMINAL]);
-    listeners['launch-done']({ ok: true, handle: 'h1', error: null });
-
-    assert.equal(isOpen('launch-dialog'), false);
-    assert.ok(isOpen('history-modal'));
-    assert.equal($('modal-terminal-tab').getAttribute('aria-selected'), 'true');
-    focused.length = 0;
-    document.querySelector('.close-btn').click();
-    assert.deepEqual(focused, ['new-agent-btn']);
 });
 
 test('the reason why terminals are unavailable reaches the dialog', async (t) => {
-    const { isOpen, $ } = await boot(t, [], {
+    const { isOpen, $ } = await bootTerminals(t, [], {
         get_terminals: async () => JSON.stringify({ unavailable: 'Terminals need tmux', terminals: [] }),
     });
 
@@ -525,4 +523,20 @@ test('the reason why terminals are unavailable reaches the dialog', async (t) =>
 
     assert.ok(isOpen('launch-dialog'));
     assert.equal($('launch-error').textContent, 'Terminals need tmux');
+});
+
+test('a launched agent whose terminal is not listed is reported beside the connection status', async (t) => {
+    const page = await bootTerminals(t, []);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    page.$('new-agent-btn').click();
+    await settle();
+    page.$('launch-run').click();
+    await settle();
+
+    page.listeners['launch-done']({ ok: true, handle: 'h1', error: null });
+    t.mock.timers.tick(100);
+
+    assert.equal(page.isOpen('launch-dialog'), false);
+    assert.equal(page.isOpen('history-modal'), false);
+    assert.equal(page.$('js-status').innerText, 'Connected to Agent Fleet · The agent started, but its terminal is not available');
 });

@@ -76,7 +76,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1
+          sudo apt-get install -y libegl1 tmux
       - name: Test with pytest
         run: uv run --locked pytest
 
@@ -96,7 +96,7 @@ jobs:
       - name: Install OS dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1
+          sudo apt-get install -y libegl1 tmux
       - name: Check Python coverage
         run: uv run --locked pytest --cov
 
@@ -148,7 +148,7 @@ jobs:
       - name: Install OS dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1
+          sudo apt-get install -y libegl1 tmux
       - name: Build and unpack the sdist
         run: |
           uv build --sdist --out-dir "$RUNNER_TEMP/dist"

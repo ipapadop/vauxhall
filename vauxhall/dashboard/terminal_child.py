@@ -150,7 +150,9 @@ def _agent_line(handle: str, program: str) -> str:
     The line is valid in bash, zsh, and fish. The shell exits only after the
     agent succeeds, so an error stays on screen. ``sh`` reports a missing
     program as "not found", unlike ``env``, whose "No such file or directory"
-    could mean the working directory.
+    could mean the working directory. It starts with a space for a startup file
+    that asks for one key, such as zsh's compinit, which would take the first
+    letter of the command.
 
     Args:
         handle: The session's handle, which the agent's hooks publish.
@@ -161,7 +163,7 @@ def _agent_line(handle: str, program: str) -> str:
     """
     variable = shlex.quote(f"VAUXHALL_TUNNEL_SESSION={handle}")
     script = shlex.quote(f"exec {shlex.quote(program)}")
-    return f"env {variable} sh -c {script} && exit"
+    return f" env {variable} sh -c {script} && exit"
 
 
 async def _discard(

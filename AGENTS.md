@@ -539,7 +539,8 @@ the new stale threshold and card limit back to the UI.
   `VAUXHALL_*`, which can hold the MQTT password, Pyloid's Qt variables,
   `TMUX`, and `TMUX_PANE`: a new tmux server keeps its creator's environment.
   `create` types `env VAUXHALL_TUNNEL_SESSION=<handle> sh -c 'exec <program>' &&
-  exit` into the user's shell, so a failed start stays readable. A creation
+  exit` into the user's shell, so a failed start stays readable. A space before
+  it is for a startup file that asks for one key, which would take the `e`. A creation
   that takes over 60 seconds gets one SIGINT, which rolls it back, and SIGKILL
   only 20 seconds later, because a kill can leave a session behind. Shutdown
   sends the SIGINT too, but no SIGKILL: the child finishes its cleanup after the
@@ -814,6 +815,8 @@ All contributors, including AI agents, must:
    - A warning fails the test, such as one about an unclosed file or a coroutine
      that is never awaited. Fix its cause. If a dependency causes it, ignore that
      one message on the test with `pytest.mark.filterwarnings`.
+   - On Linux, CI fails if a test in the default suite is skipped. If one needs a
+     program, install it in the `test` job of `test.yml`.
    - Avoid monkeypatching where possible. Prefer dependency injection and
      explicit fakes. Use monkeypatching when these alternatives are impractical.
 3. **Coverage**: Both suites have a floor that CI enforces, so a change that

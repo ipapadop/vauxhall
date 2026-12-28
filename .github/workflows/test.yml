@@ -76,9 +76,18 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 tmux
+          sudo apt-get install -y libegl1 tmux zsh fish
       - name: Test with pytest
+        if: runner.os != 'Linux'
         run: uv run --locked pytest
+      # A test skips itself when something it needs is missing, such as a shell.
+      # On Linux nothing may be. The other systems skip what they don't support.
+      - name: Test with pytest, without skipped tests
+        if: runner.os == 'Linux'
+        shell: bash # Sets pipefail, so that a failed test fails the step.
+        run: |
+          uv run --locked pytest -rs | tee "$RUNNER_TEMP/tests.log"
+          ! grep '^SKIPPED' "$RUNNER_TEMP/tests.log"
 
   coverage:
     # The coverage floor is checked once, on one interpreter, because the

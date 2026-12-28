@@ -37,6 +37,7 @@ uv run pyright
 uv run codespell
 uv run zizmor --offline .
 uv run pytest --cov
+npm run lint
 npm run test:coverage
 ```
 

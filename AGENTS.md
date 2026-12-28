@@ -758,13 +758,14 @@ All contributors, including AI agents, must:
 1. **Code style**: Before committing Python changes, run `ruff format .`,
    `ruff check .`, and `pyright` with the Ruff and Pyright versions pinned in
    `pyproject.toml`'s `lint` group, and fix every error (`ruff check --fix .`
-   fixes many). Also run `codespell`, and `zizmor --offline .` after a change to
-   `.github/`. Pyright checks `vauxhall/` and `scripts/` in strict mode, not
+   fixes many). Pyright checks `vauxhall/` and `scripts/` in strict mode, not
    `tests/`, and CI fails on any error. Fix a type error rather than suppress
    it; where a suppression is unavoidable, use `# pyright: ignore[rule]` naming
    the rule.
    Every Python file must start with the project's SPDX copyright and license
    headers.
+   Also run `codespell`, and `zizmor --offline .` after a change to `.github/`.
+   After a JavaScript change, run `npm run lint`.
    - Keep comments, docstrings, and documentation succinct. Use precise
      language without filler words, repetition, or statements that merely
      restate the code. Preserve details needed to explain behavior,
@@ -880,7 +881,7 @@ process implements.
 
 3. The [release workflow](.github/workflows/release.yml) then:
    1. runs the lint workflow and the whole CI workflow: Ruff, Pyright,
-      codespell, zizmor, the Python suite on every supported Python and
+      codespell, zizmor, ESLint, the Python suite on every supported Python and
       operating system and with the lowest supported dependencies, the coverage
       floors, the frontend suite, both test suites from the unpacked sdist,
       and the packaged dashboard on Linux, macOS, and Windows;
@@ -889,9 +890,12 @@ process implements.
       entry for it (`scripts/release_notes.py`);
    3. builds the sdist, and the wheel from that sdist, each in an isolated
       build environment, with timestamps taken from the tagged commit;
-   4. runs `twine check --strict`, installs the wheel into a clean
-      environment, and runs `vauxhall-hook-install --help` from it;
-   5. creates a draft GitHub release with the wheel, the sdist, and a
+   4. runs `twine check --strict`, then, in a separate job, installs the wheel
+      into a clean environment and runs `vauxhall-hook-install --help` from it.
+      The job is separate because the wheel's dependencies aren't locked, and
+      must not be able to change the files;
+   5. signs an attestation of where and how the files were built;
+   6. creates a draft GitHub release with the wheel, the sdist, and a
       `SHA256SUMS` file, using the changelog entry as its notes, and then
       publishes it.
 
@@ -903,14 +907,16 @@ process implements.
    admin can), fix the problem, and tag again.
 
 To check a download, run `sha256sum -c SHA256SUMS` in the directory that holds
-the release files.
+the release files. To check that this repository's workflow built a file, run
+`gh attestation verify <file> --repo ipapadop/vauxhall`.
 
 ### Repository settings
 
 These settings are configured on GitHub, not in the repository. The ruleset for
 `main` should require the checks `ci-passed`, `lint`, `secrets`, and
 `dependency-review`. `ci-passed` stands for every job of the CI workflow, so a
-new job there must be added to its `needs`.
+new job there must be added to its `needs`, which `tests/test_workflows.py`
+checks.
 
 Two more settings protect published releases:
 

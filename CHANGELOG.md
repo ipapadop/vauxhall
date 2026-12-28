@@ -64,7 +64,8 @@ The first release, planned as 0.1.0. It is alpha software; see
   uninstalling, and a comparison with similar tools.
 - A complete source distribution that can run every Python and frontend test.
 - A tag-triggered release workflow that tests, builds, checks, and attaches
-  the wheel and source distribution to a GitHub release.
+  the wheel and source distribution to a GitHub release, with a signed
+  attestation that shows which workflow and commit built them.
 - A `dashboard.graphics_backend` setting (`auto`, `vulkan`, `opengl`, or
   `software`) that chooses how the window draws the page; see
   [configuration](https://github.com/ipapadop/vauxhall/blob/main/docs/configuration.md#graphics-backend).

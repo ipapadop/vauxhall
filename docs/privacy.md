@@ -174,6 +174,5 @@ so you can delete that directory.
 
 ## Reporting a privacy problem
 
-Report anything that sends more than this page describes as a security issue
-through the repository's
-[security advisories](https://github.com/ipapadop/vauxhall/security/advisories).
+Report anything that sends more than this page describes as a vulnerability; see
+[SECURITY.md](../SECURITY.md).

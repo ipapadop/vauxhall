@@ -8,7 +8,6 @@ import { test } from 'node:test';
 import { Event as DOMEvent, parseHTML } from 'linkedom';
 
 import { initEnd, initLaunch } from '../../../vauxhall/dashboard/ui/js/launch.js';
-import { agents } from '../../../vauxhall/dashboard/ui/js/state.js';
 
 import { bootTerminals, CHOSEN, INSTALLABLE as AGENTS, LINKED, LINKED_EVENT, LINKED_KEY, PLACEHOLDER_KEY, settle, TERMINAL } from './helpers.js';
 

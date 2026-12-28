@@ -172,8 +172,8 @@ commit, add `@<ref>` to the URL, for example
 The `hooks` extra installs only `paho-mqtt`. Without pipx, install either one
 with `pip` into a virtual environment of your own. From a clone, run
 `pip install ".[dashboard]"` or `pip install ".[hooks]"`. Each GitHub release
-also carries a wheel and a source archive, with a `SHA256SUMS` file to check
-them.
+also carries a wheel and a source archive, with a `SHA256SUMS` file and a signed
+attestation to [check them](AGENTS.md#making-a-release).
 
 **The dashboard's download is large.** The desktop window runs on Qt through
 PySide6, a download of about 260 MB on Linux and Windows and 450 MB on macOS,
@@ -393,8 +393,7 @@ agents it launched, and never stores, logs, or publishes terminal output.
 - [docs/privacy.md](docs/privacy.md) lists every field each integration
   publishes, where data is kept, and how to limit it.
 
-Report vulnerabilities through the repository's
-[security advisories](https://github.com/ipapadop/vauxhall/security/advisories).
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Known limitations
 

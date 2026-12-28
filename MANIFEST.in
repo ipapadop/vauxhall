@@ -3,8 +3,8 @@
 
 # The sdist is a complete developer source artifact: with it alone, and no Git
 # checkout, you can run every Python and frontend test and rebuild the wheel.
-include AGENTS.md CHANGELOG.md CONTRIBUTING.md .pre-commit-config.yaml
-include package.json package-lock.json uv.lock
+include AGENTS.md CHANGELOG.md CONTRIBUTING.md SECURITY.md .pre-commit-config.yaml
+include eslint.config.js package.json package-lock.json uv.lock
 include vauxhall_dashboard.json.example vauxhall_hooks.json.example
 graft docs
 graft scripts

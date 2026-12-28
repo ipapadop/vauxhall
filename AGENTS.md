@@ -609,7 +609,13 @@ malformed file, raises `ConfigurationError` without writing. See
 It creates `.venv` with the exact versions in `uv.lock`, the same environment
 CI uses. After changing dependencies in `pyproject.toml`, run `uv lock` and
 commit `uv.lock`. For the frontend, install Node.js 20.19 or newer and run
-`npm ci` once.
+`npm ci` once. Add a dependency only when it is necessary, and give it the
+lowest version that works: CI tests the lower bounds.
+
+**Submitting**: [CONTRIBUTING.md](CONTRIBUTING.md) has the rules for
+[commits](CONTRIBUTING.md#branches-and-commits),
+[pull requests](CONTRIBUTING.md#pull-requests), and the
+[changelog](CONTRIBUTING.md#changelog). They apply to AI agents too.
 
 All contributors, including AI agents, must:
 
@@ -621,6 +627,8 @@ All contributors, including AI agents, must:
    suppression is unavoidable, use `# pyright: ignore[rule]` naming the rule.
    Every Python file must start with the project's SPDX copyright and license
    headers.
+   Also run `codespell`, and `zizmor --offline .` after a change to `.github/`.
+   After a JavaScript change, run `npm run lint`.
    - Keep comments, docstrings, and documentation succinct. Use precise
      language without filler words, repetition, or statements that merely
      restate the code. Preserve details needed to explain behavior,
@@ -656,14 +664,13 @@ All contributors, including AI agents, must:
      coverage thresholds; plain `npm test` runs on 20.19.
    - Raise a floor when coverage rises. Never lower one to make a change pass;
      write the missing test instead.
-4. **Documentation**: After every change, update the documents it affects so
-   they match the code: `README.md` (features, first run),
+4. **Documentation**: Give each fact one home, and link to it from elsewhere.
+   After every change, update the documents it affects so they match the code:
+   `README.md` (features, first run),
    `docs/integrations.md` (schema, states, hooks), `docs/configuration.md`,
    `docs/privacy.md` (anything that changes what is published or stored), and
-   `AGENTS.md` (architecture, dashboard behavior, and internals). Add a line
-   for every user-visible change under `## [Unreleased]` in `CHANGELOG.md`; see
-   [docs/releasing.md](docs/releasing.md) for the versioning policy and
-   [Releasing](#releasing) below for the release process.
+   `AGENTS.md` (architecture, dashboard behavior, and internals). Record every
+   user-visible change in the [changelog](CONTRIBUTING.md#changelog).
 5. **Accessibility**: Dashboard changes must keep the contract under
    [Dashboard Behavior](#dashboard-behavior). Reviews reject a change that
    breaks any of these, so check them before opening one:
@@ -694,21 +701,13 @@ All contributors, including AI agents, must:
 See [docs/releasing.md](docs/releasing.md) for the versioning policy this
 process implements.
 
-### Changelog
-
-[CHANGELOG.md](CHANGELOG.md) follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Every pull request
-with a user-visible change adds a line under `## [Unreleased]`, in the
-**Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, or
-**Security** group. Links in an entry must be absolute URLs, such as
-`https://github.com/ipapadop/vauxhall/blob/main/docs/privacy.md`, because the
-entry becomes the GitHub release notes, where relative links don't resolve.
-
 ### Making a release
 
 1. On a branch, set `version` in `pyproject.toml`, run `uv lock`, and rename
    `## [Unreleased]` in the changelog to `## [<version>] - <YYYY-MM-DD>`. Add
-   a new, empty `## [Unreleased]` above it. In the entry, record the Claude
+   a new, empty `## [Unreleased]` above it. At the end of the file, link
+   `[<version>]` to its release page and `[Unreleased]` to the comparison of
+   `v<version>` with `HEAD`. In the entry, record the Claude
    Code, Codex, and Gemini CLI versions you checked the hooks with, following
    the [first run](README.md#first-run) with each. Merge the pull request.
 2. Tag the merge commit on `main` and push the tag:
@@ -720,8 +719,9 @@ entry becomes the GitHub release notes, where relative links don't resolve.
    ```
 
 3. The [release workflow](.github/workflows/release.yml) then:
-   1. runs the lint workflow and the whole CI workflow: Ruff, Pyright, the
-      Python suite on every supported Python and operating system, the coverage
+   1. runs the lint workflow and the whole CI workflow: Ruff, Pyright,
+      codespell, zizmor, ESLint, the Python suite on every supported Python and
+      operating system and with the lowest supported dependencies, the coverage
       floors, the frontend suite, both test suites from the unpacked sdist,
       and the packaged dashboard on Linux, macOS, and Windows;
    2. checks that the tagged commit is on `main`, that the tag is `v` followed
@@ -731,7 +731,8 @@ entry becomes the GitHub release notes, where relative links don't resolve.
       build environment, with timestamps taken from the tagged commit;
    4. runs `twine check --strict`, installs the wheel into a clean
       environment, and runs `vauxhall-hook-install --help` from it;
-   5. creates a draft GitHub release with the wheel, the sdist, and a
+   5. signs an attestation of where and how the files were built;
+   6. creates a draft GitHub release with the wheel, the sdist, and a
       `SHA256SUMS` file, using the changelog entry as its notes, and then
       publishes it.
 
@@ -743,12 +744,17 @@ entry becomes the GitHub release notes, where relative links don't resolve.
    admin can), fix the problem, and tag again.
 
 To check a download, run `sha256sum -c SHA256SUMS` in the directory that holds
-the release files.
+the release files. To check that this repository's workflow built a file, run
+`gh attestation verify <file> --repo ipapadop/vauxhall`.
 
 ### Repository settings
 
-Two settings protect published releases. They are configured on GitHub, not
-in the repository:
+These settings are configured on GitHub, not in the repository. The ruleset for
+`main` should require the checks `ci-passed`, `lint`, `secrets`, and
+`dependency-review`. `ci-passed` stands for every job of the CI workflow, so a
+new job there must be added to its `needs`.
+
+Two more settings protect published releases:
 
 - **Immutable releases** (*Settings → General → Releases*). Once a release is
   published, its files and tag can't be changed. The workflow attaches every

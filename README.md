@@ -165,8 +165,8 @@ commit, add `@<ref>` to the URL, for example
 The `hooks` extra installs only `paho-mqtt`. Without pipx, install either one
 with `pip` into a virtual environment of your own. From a clone, run
 `pip install ".[dashboard]"` or `pip install ".[hooks]"`. Each GitHub release
-also carries a wheel and a source archive, with a `SHA256SUMS` file to check
-them.
+also carries a wheel and a source archive, with a `SHA256SUMS` file and a signed
+attestation to [check them](AGENTS.md#making-a-release).
 
 **The dashboard's download is large.** The desktop window runs on Qt through
 PySide6, a download of about 260 MB on Linux and Windows and 450 MB on macOS,
@@ -340,8 +340,7 @@ content, to disk so the grid survives a restart; see
 - [docs/privacy.md](docs/privacy.md) lists every field each integration
   publishes, where data is kept, and how to limit it.
 
-Report vulnerabilities through the repository's
-[security advisories](https://github.com/ipapadop/vauxhall/security/advisories).
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Known limitations
 
@@ -381,12 +380,14 @@ Report vulnerabilities through the repository's
 | [docs/comparison.md](docs/comparison.md) | How Vauxhall compares with similar agent dashboards |
 | [docs/releasing.md](docs/releasing.md) | Versioning and compatibility policy |
 | [CHANGELOG.md](CHANGELOG.md) | Changes in each release |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Setup, checks, and the rules for commits, pull requests, and the changelog |
 | [AGENTS.md](AGENTS.md) | Architecture, project structure, the dashboard's behavior contract and internals, and the rules for developing and releasing Vauxhall |
 
 ## Contributing
 
-See [AGENTS.md](AGENTS.md) for the architecture, project structure, and the
-rules for developing, testing, and releasing Vauxhall.
+See [CONTRIBUTING.md](CONTRIBUTING.md) to set up the project, check a change,
+and submit it. [AGENTS.md](AGENTS.md) has the architecture, project structure,
+and the rules for developing, testing, and releasing Vauxhall.
 
 ## License
 

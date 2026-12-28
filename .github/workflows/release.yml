@@ -18,10 +18,10 @@ concurrency:
 
 jobs:
   lint:
-    uses: ./.github/workflows/lint.yml
+    uses: $/.github/workflows/lint.yml
 
   test:
-    uses: ./.github/workflows/test.yml
+    uses: $/.github/workflows/test.yml
 
   build:
     needs: [ lint, test ]
@@ -84,11 +84,20 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      # For the signed attestation.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: release
+      # Proves that this workflow built the files. The job that builds them
+      # runs the project's code, so it doesn't get the permission to sign.
+      - name: Attest the build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/dist/*
       # The release is created as a draft, given every file, and only then
       # published, so with immutable releases enabled its files can't change.
       # A draft left by a failed run is reused, so re-running this job works;

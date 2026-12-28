@@ -206,7 +206,6 @@ test('configured capacity retains existing cards and closes an evicted card moda
 });
 
 test('capacity loads before readiness delivers queued events', async (t) => {
-    let listeners;
     let resolveMaximum;
     let setReadyCalls = 0;
     const maximum = new Promise(resolve => {
@@ -219,7 +218,7 @@ test('capacity loads before readiness delivers queued events', async (t) => {
         state: 'Thinking',
         details: {},
     };
-    const booted = await bootDashboard(t, {
+    const { document, listeners } = await bootDashboard(t, {
         set_ready: async () => {
             setReadyCalls += 1;
             listeners['agent-update']({ ...base, session_id: 'queued:one' });
@@ -228,8 +227,6 @@ test('capacity loads before readiness delivers queued events', async (t) => {
         },
         get_max_active_agents: () => maximum,
     });
-    ({ listeners } = booted);
-    const { document } = booted;
 
     assert.equal(setReadyCalls, 0);
 

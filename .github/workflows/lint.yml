@@ -40,3 +40,12 @@ jobs:
       # full locked environment.
       - name: Type-check with Pyright
         run: uv run --locked pyright
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Lint with ESLint
+        run: |
+          npm ci
+          npm run lint

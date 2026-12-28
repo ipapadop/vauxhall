@@ -759,7 +759,7 @@ All contributors, including AI agents, must:
    `ruff check .`, and `pyright` with the Ruff and Pyright versions pinned in
    `pyproject.toml`'s `lint` group, and fix every error (`ruff check --fix .`
    fixes many). Also run `codespell`, and `zizmor --offline .` after a change to
-   `.github/`. Pyright checks `vauxhall/` and `scripts/` in strict mode, not
+   `.github/`. After a JavaScript change, run `npm run lint`. Pyright checks `vauxhall/` and `scripts/` in strict mode, not
    `tests/`, and CI fails on any error. Fix a type error rather than suppress
    it; where a suppression is unavoidable, use `# pyright: ignore[rule]` naming
    the rule.
@@ -880,7 +880,7 @@ process implements.
 
 3. The [release workflow](.github/workflows/release.yml) then:
    1. runs the lint workflow and the whole CI workflow: Ruff, Pyright,
-      codespell, zizmor, the Python suite on every supported Python and
+      codespell, zizmor, ESLint, the Python suite on every supported Python and
       operating system and with the lowest supported dependencies, the coverage
       floors, the frontend suite, both test suites from the unpacked sdist,
       and the packaged dashboard on Linux, macOS, and Windows;

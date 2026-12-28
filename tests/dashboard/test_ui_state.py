@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.dashboard.fake_terminals import FakeTerminals
 from vauxhall.core.config_store import user_config_path
 from vauxhall.dashboard.app import DashboardApp
 from vauxhall.dashboard.config import UIConfig, dashboard_settings
@@ -319,7 +320,9 @@ def run_dashboard(app: MagicMock) -> MagicMock:
         patch("vauxhall.dashboard.app.DashboardSubscriber") as subscriber_type,
         pytest.raises(SystemExit),
     ):
-        DashboardApp(app).run("http://127.0.0.1:1/index.html")
+        DashboardApp(app, create_terminals=FakeTerminals).run(
+            "http://127.0.0.1:1/index.html"
+        )
     return subscriber_type
 
 

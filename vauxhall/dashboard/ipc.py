@@ -31,6 +31,8 @@ from vauxhall.hooks.agents import INSTALLERS, detect_agents
 
 logger = get_logger(__name__)
 
+_NO_TERMINALS = "Terminals are unavailable"
+
 
 def _is_section_map(value: object) -> bool:
     """Return whether a value maps section names to objects of field values.
@@ -79,10 +81,10 @@ def _json_array(payload: str) -> list[Any] | None:
 
 
 def _install_directory(value: object) -> Path | str:
-    """Check a directory the frontend asks to detect or install into.
+    """Check a directory the frontend asks to detect, install, or launch in.
 
     The frontend got it from the picker, but any page script can call the
-    bridge, and the path becomes the installer's working directory.
+    bridge, and the path becomes the child's working directory.
 
     Args:
         value: The requested ``path``.
@@ -123,19 +125,80 @@ class HookInstallBackend(Protocol):
         ...
 
 
+class TerminalBackend(Protocol):
+    """Launches agents and opens their terminals for the bridge."""
+
+    def get_terminals(self) -> dict[str, Any]:
+        """List the terminals.
+
+        Returns:
+            The bridge's ``get_terminals`` result.
+        """
+        ...
+
+    def launch_agent(self, directory: Path, agent: str) -> dict[str, Any]:
+        """Start launching an agent.
+
+        Args:
+            directory: The checked directory.
+            agent: A known agent key.
+
+        Returns:
+            The bridge's ``launch_agent`` result.
+        """
+        ...
+
+    def open_terminal(self, handle: str) -> dict[str, Any]:
+        """Prepare an attachment.
+
+        Args:
+            handle: The terminal's handle, unchecked.
+
+        Returns:
+            The bridge's ``open_terminal`` result.
+        """
+        ...
+
+    def control_terminal(self, handle: str, token: str, *, controlling: bool) -> bool:
+        """Allow or refuse an attachment's input.
+
+        Args:
+            handle: The terminal's handle, unchecked.
+            token: The attachment's token, unchecked.
+            controlling: Whether input reaches the terminal.
+
+        Returns:
+            Whether it took effect.
+        """
+        ...
+
+    def end_agent(self, handle: str) -> dict[str, Any]:
+        """Start ending a session.
+
+        Args:
+            handle: The terminal's handle, unchecked.
+
+        Returns:
+            The bridge's ``end_agent`` result.
+        """
+        ...
+
+
 class DashboardIPC(PyloidIPC):
     """IPC Bridge for communication between Python and the web frontend."""
 
     # Opens a URL in the system's default browser; tests replace it.
     open_browser: Callable[[str], object] = staticmethod(webbrowser.open)
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         on_ready_callback: Callable[[], Any] | None = None,
         on_save_settings: Callable[..., dict[str, Any]] | None = None,
         on_notify: Callable[[str, str], Any] | None = None,
         on_copy: Callable[[str], Any] | None = None,
         hook_install: HookInstallBackend | None = None,
+        *,
+        terminals: TerminalBackend | None = None,
     ) -> None:
         """Initialize the IPC bridge.
 
@@ -148,6 +211,8 @@ class DashboardIPC(PyloidIPC):
             on_copy: Optional function that puts text on the system clipboard.
             hook_install: Optional backend that picks directories and installs
                 hooks into them.
+            terminals: Optional backend that launches agents and opens their
+                terminals.
         """
         super().__init__()
         self.is_ready = False
@@ -156,6 +221,7 @@ class DashboardIPC(PyloidIPC):
         self.on_notify = on_notify
         self.on_copy = on_copy
         self.hook_install = hook_install
+        self.terminals = terminals
 
     @Bridge(result=bool)
     def ping(self) -> bool:
@@ -468,4 +534,136 @@ class DashboardIPC(PyloidIPC):
         except Exception:
             logger.exception("Failed to start the hook install")
             return json.dumps({"ok": False, "error": "The install could not start"})
+        return json.dumps(result)
+
+    @Bridge(result=str)
+    def get_terminals(self) -> str:
+        """List the running agents that Vauxhall launched.
+
+        Terminals of a currently denylisted agent are left out, the same as its
+        cards.
+
+        Returns:
+            str: JSON with ``unavailable``, the reason why this machine can't
+                open terminals or null, and ``terminals``, each with
+                ``handle``, ``name``, ``workspace``, and ``card``, which is a
+                list of the agent's name and session ID, or null.
+        """
+        if self.terminals is None:
+            return json.dumps({"unavailable": _NO_TERMINALS, "terminals": []})
+        try:
+            return json.dumps(self.terminals.get_terminals())
+        except Exception:
+            logger.exception("Failed to list the terminals")
+            reason = "Could not list the terminals"
+            return json.dumps({"unavailable": reason, "terminals": []})
+
+    @Bridge(str, result=str)
+    def launch_agent(self, payload: str) -> str:
+        """Start an agent in a new terminal; ``launch-done`` tells the outcome.
+
+        Args:
+            payload: JSON object with the directory ``path`` and the ``agent``
+                key.
+
+        Returns:
+            str: JSON with ``ok`` true once the launch has started, or ``ok``
+                false and an ``error``.
+        """
+        request = _json_object(payload)
+        if request is None:
+            return json.dumps({"ok": False, "error": "Invalid launch request"})
+        directory = _install_directory(request.get("path"))
+        if isinstance(directory, str):
+            return json.dumps({"ok": False, "error": directory})
+        agent = request.get("agent")
+        if not isinstance(agent, str) or agent not in INSTALLERS:
+            return json.dumps({"ok": False, "error": "Choose a known agent"})
+        return self._ask_terminals(
+            lambda terminals: terminals.launch_agent(directory, agent),
+            "The agent could not start",
+        )
+
+    @Bridge(str, result=str)
+    def open_terminal(self, handle: str) -> str:
+        """Prepare to show a terminal, view-only at first.
+
+        Args:
+            handle: The terminal's handle.
+
+        Returns:
+            str: JSON with ``ok`` true, the ``token`` that opens the terminal's
+                socket once, and the style ``nonce``; or ``ok`` false and an
+                ``error``.
+        """
+        return self._ask_terminals(
+            lambda terminals: terminals.open_terminal(handle),
+            "Could not open the terminal",
+        )
+
+    @Bridge(str, result=str)
+    def control_terminal(self, payload: str) -> str:
+        """Let the page type into a terminal it shows, or stop it.
+
+        Args:
+            payload: JSON object with the ``handle``, the ``token`` the page
+                opened the terminal with, and the boolean ``controlling``.
+
+        Returns:
+            str: JSON with ``ok``, false when the page no longer shows the
+                terminal, or doesn't yet.
+        """
+        request = _json_object(payload) or {}
+        handle, token = request.get("handle"), request.get("token")
+        controlling = request.get("controlling")
+        if (
+            self.terminals is None
+            or not isinstance(handle, str)
+            or not isinstance(token, str)
+            or not isinstance(controlling, bool)
+        ):
+            return json.dumps({"ok": False})
+        try:
+            changed = self.terminals.control_terminal(
+                handle, token, controlling=controlling
+            )
+        except Exception:
+            logger.exception("Failed to change the control of a terminal")
+            changed = False
+        return json.dumps({"ok": changed})
+
+    @Bridge(str, result=str)
+    def end_agent(self, handle: str) -> str:
+        """End an agent and its terminal; ``end-done`` tells the outcome.
+
+        Args:
+            handle: The terminal's handle.
+
+        Returns:
+            str: JSON with ``ok`` true once the work has started, or ``ok``
+                false and an ``error``.
+        """
+        return self._ask_terminals(
+            lambda terminals: terminals.end_agent(handle), "Could not end the agent"
+        )
+
+    def _ask_terminals(
+        self, ask: Callable[[TerminalBackend], dict[str, Any]], failure: str
+    ) -> str:
+        """Pass a request to the terminal backend.
+
+        Args:
+            ask: Makes the request.
+            failure: The error to report when the backend raises.
+
+        Returns:
+            str: The JSON of its result, or of ``ok`` false and an ``error``.
+        """
+        if self.terminals is None:
+            return json.dumps({"ok": False, "error": _NO_TERMINALS})
+        try:
+            result = ask(self.terminals)
+        except Exception:
+            logger.exception("A terminal request failed")
+            return json.dumps({"ok": False, "error": failure})
         return json.dumps(result)

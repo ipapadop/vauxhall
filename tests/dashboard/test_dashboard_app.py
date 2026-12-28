@@ -3,12 +3,15 @@
 
 """Tests for Vauxhall Dashboard components."""
 
+import importlib.util
+import json
 import threading
 import time
 import unittest
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, call, patch
 
 import pytest
@@ -29,6 +32,7 @@ from tests.dashboard.fake_installer import (  # noqa: E402
     FakeProcess,
     Launcher,
 )
+from tests.dashboard.fake_terminals import FakeTerminals  # noqa: E402
 from vauxhall.dashboard.app import (  # noqa: E402
     ICON_FILE,
     SHUTDOWN_CLOSE_SECONDS,
@@ -36,6 +40,12 @@ from vauxhall.dashboard.app import (  # noqa: E402
     WindowEvent,
 )
 from vauxhall.dashboard.main import _set_chromium_flags  # noqa: E402
+from vauxhall.dashboard.terminal_links import Terminal  # noqa: E402
+from vauxhall.dashboard.terminal_socket import TerminalSocket  # noqa: E402
+from vauxhall.dashboard.terminals import Terminals  # noqa: E402
+
+if TYPE_CHECKING:
+    from tests.dashboard.terminal_host import TerminalHost
 
 
 def valid_event(**overrides: object) -> dict[str, object]:
@@ -127,7 +137,9 @@ class TestDashboardComponents(unittest.TestCase):
     def setUp(self) -> None:
         """Set up the test environment."""
         self.mock_app = MagicMock()
-        self.dashboard = DashboardApp(self.mock_app, queue_to_ui=run_now)
+        self.dashboard = DashboardApp(
+            self.mock_app, queue_to_ui=run_now, create_terminals=FakeTerminals
+        )
         self.dashboard.window = MagicMock()
 
     def test_ipc_notify_shows_a_system_tray_notification(self) -> None:
@@ -511,7 +523,7 @@ def test_dashboard_stops_mqtt_when_ui_loop_raises() -> None:
     app = MagicMock()
     app.run.side_effect = RuntimeError("UI failed")
 
-    dashboard = DashboardApp(app)
+    dashboard = DashboardApp(app, create_terminals=FakeTerminals)
 
     with (
         patch("vauxhall.dashboard.app.DashboardSubscriber") as subscriber_type,
@@ -526,7 +538,7 @@ def test_dashboard_stops_mqtt_when_ui_loop_raises() -> None:
 def test_shutdown_status_is_not_sent_to_closed_window() -> None:
     """Status reported while stopping MQTT must not reach the destroyed window."""
     app = MagicMock()
-    dashboard = DashboardApp(app, queue_to_ui=run_now)
+    dashboard = DashboardApp(app, queue_to_ui=run_now, create_terminals=FakeTerminals)
 
     def close_ready_window() -> None:
         """Mark the window ready, then end the UI loop as a close would.
@@ -564,7 +576,7 @@ def test_shutdown_waits_briefly_for_mqtt_to_close(
     """
     app = MagicMock()
     app.run.side_effect = SystemExit(0)
-    dashboard = DashboardApp(app, queue_to_ui=run_now)
+    dashboard = DashboardApp(app, queue_to_ui=run_now, create_terminals=FakeTerminals)
     dashboard.mqtt_closer = MagicMock()
     dashboard.mqtt_closer.finish.return_value = closed_in_time
 
@@ -645,7 +657,9 @@ def test_shutdown_stops_a_running_install(tmp_path: Path) -> None:
     process = FakeProcess(release=release)
     app = MagicMock()
     app.run.side_effect = RuntimeError("UI failed")
-    dashboard = DashboardApp(app, launch_installer=Launcher(process))
+    dashboard = DashboardApp(
+        app, launch_installer=Launcher(process), create_terminals=FakeTerminals
+    )
     dashboard.install_runner.install_hooks(tmp_path, ["claude"])
 
     with (
@@ -658,16 +672,360 @@ def test_shutdown_stops_a_running_install(tmp_path: Path) -> None:
     assert process.calls[0] == "terminate"
 
 
-def test_the_terminal_handle_is_not_sent_to_the_page() -> None:
-    """The page would take it for a detail, and miss a repeated final message."""
-    dashboard = DashboardApp(MagicMock(), queue_to_ui=run_now)
-    dashboard.window = MagicMock()
-    dashboard.ipc.is_ready = True
+CARD = ("Claude Code", "session-1")
 
-    details = {"message": "Done"}
+
+def _terminal(
+    handle: str = "h1",
+    name: str = "Claude Code",
+    card: tuple[str, str] | None = None,
+) -> Terminal:
+    """Return a running terminal."""
+    return Terminal(handle, name, "/workspace", card)
+
+
+def _terminal_app(
+    *terminals: Terminal,
+    ready: bool = True,
+    reason: str | None = None,
+    socket: object = None,
+) -> DashboardApp:
+    """Return a dashboard whose worker found some terminals."""
+    dashboard = DashboardApp(
+        MagicMock(),
+        queue_to_ui=run_now,
+        create_terminals=partial(FakeTerminals, reason=reason),
+        terminal_socket=(
+            TerminalSocket(lambda _handle: [], {}) if socket is None else socket
+        ),
+        style_nonce="page-nonce",
+    )
+    dashboard.window = MagicMock()
+    dashboard.terminals.post("terminals-found", list(terminals))
+    dashboard.ipc.is_ready = ready
+    return dashboard
+
+
+def _sent(dashboard: DashboardApp) -> list[tuple[str, Any]]:
+    """List what the window received."""
+    return [sent.args for sent in dashboard.window.invoke.call_args_list]
+
+
+def _listed(dashboard: DashboardApp) -> list[dict[str, Any]]:
+    """Ask the bridge for the terminals."""
+    return json.loads(dashboard.ipc.get_terminals())["terminals"]
+
+
+def _launched_event(**overrides: object) -> dict[str, object]:
+    """Return telemetry from an agent in terminal ``h1``."""
+    event = valid_event(agent="Claude Code", details={"tunnel_session": "h1"})
+    return {**event, **overrides}
+
+
+def test_found_terminals_reach_the_page_only_as_changes() -> None:
+    """The page gets each new list once, and never the backend's own event."""
+    dashboard = _terminal_app()
+
+    dashboard.terminals.post("terminals-found", [_terminal()])
+    dashboard.terminals.post("terminals-found", [_terminal()])
+    dashboard.terminals.post("terminals-found", [])
+
+    entry = {
+        "handle": "h1",
+        "name": "Claude Code",
+        "workspace": "/workspace",
+        "card": None,
+    }
+    assert _sent(dashboard) == [
+        ("terminals-changed", [entry]),
+        ("terminals-changed", []),
+    ]
+
+
+def test_a_new_link_follows_its_update_and_is_saved() -> None:
+    """The page has the card before it hears which terminal belongs to it."""
+    dashboard = _terminal_app(_terminal())
+    _listed(dashboard)
+
+    dashboard.on_telemetry(_launched_event())
+    dashboard.on_telemetry(_launched_event())
+
+    (first, update), (second, terminals), (third, repeated) = _sent(dashboard)
+    assert [first, second, third] == [
+        "agent-update",
+        "terminals-changed",
+        "agent-update",
+    ]
+    assert update == repeated == _launched_event(details={}, env="local")
+    assert [terminal["card"] for terminal in terminals] == [CARD]
+    assert dashboard.terminals.calls == [("save_link", "h1", CARD)]
+
+
+def test_a_replaced_session_releases_its_terminal() -> None:
+    """After /clear the page may link the terminal to the next card."""
+    dashboard = _terminal_app(_terminal(card=CARD))
+    _listed(dashboard)
+
     dashboard.on_telemetry(
-        valid_event(details={**details, "tunnel_session": "02c98030-8f8c"})
+        _launched_event(state="Idle", details={"end_reason": "clear"})
     )
 
-    [sent] = dashboard.window.invoke.call_args_list
-    assert sent.args == ("agent-update", valid_event(details=details))
+    assert [name for name, _ in _sent(dashboard)] == [
+        "agent-update",
+        "terminals-changed",
+    ]
+    assert _listed(dashboard)[0]["card"] is None
+    assert dashboard.terminals.calls == [("save_link", "h1", None)]
+
+
+def test_links_are_observed_before_the_page_is_ready() -> None:
+    """An early event links its terminal, and is held without the handle."""
+    dashboard = _terminal_app(_terminal(), ready=False)
+
+    dashboard.on_telemetry(_launched_event())
+
+    assert list(dashboard.pending_updates) == [_launched_event(details={}, env="local")]
+    assert dashboard.terminals.calls == [("save_link", "h1", CARD)]
+    dashboard.window.invoke.assert_not_called()
+
+    dashboard.ipc.set_ready()
+
+    assert [name for name, _ in _sent(dashboard)] == [
+        "agent-update",
+        "terminals-changed",
+    ]
+
+
+def test_a_page_that_already_has_the_terminals_gets_them_once() -> None:
+    """Asking before readiness is enough, unless they change in between."""
+    dashboard = _terminal_app(_terminal(), ready=False)
+    assert [terminal["handle"] for terminal in _listed(dashboard)] == ["h1"]
+
+    dashboard.ipc.set_ready()
+
+    assert _sent(dashboard) == []
+
+
+def test_a_list_older_than_the_pages_own_is_not_sent() -> None:
+    """The page can ask for the terminals while an event is being sent."""
+    dashboard = _terminal_app()
+    listed: list[list[dict[str, Any]]] = []
+
+    def ask_during_the_first_send(name: str, _data: object) -> None:
+        """Change the terminals twice, and ask in between, as a nested loop can."""
+        if name == "launch-done":
+            dashboard.terminals.post("terminals-found", [_terminal()])
+            dashboard.links.replace([])
+            listed.append(_listed(dashboard))
+
+    dashboard.window.invoke.side_effect = ask_during_the_first_send
+    dashboard.terminals.post("launch-done", {"ok": True})
+
+    assert listed == [[]]
+    assert [name for name, _ in _sent(dashboard)] == ["launch-done"]
+
+
+def test_the_page_never_sees_a_handle_without_terminals() -> None:
+    """The handle is removed also where terminals are unavailable."""
+    dashboard = _terminal_app(reason="Terminals need tmux")
+
+    dashboard.on_telemetry(_launched_event())
+
+    assert _sent(dashboard) == [("agent-update", _launched_event(details={}))]
+    assert dashboard.terminals.calls == []
+
+
+def test_outcomes_reach_the_page_after_the_terminals() -> None:
+    """The page knows the handle that a finished launch names."""
+    dashboard = _terminal_app()
+    done = {"ok": True, "handle": "h1", "error": None}
+
+    dashboard.terminals.post("terminals-found", [_terminal()])
+    dashboard.terminals.post("launch-done", done)
+    dashboard.terminals.post("end-done", done)
+
+    assert [name for name, _ in _sent(dashboard)] == [
+        "terminals-changed",
+        "launch-done",
+        "end-done",
+    ]
+    assert _sent(dashboard)[1][1] == done
+
+
+def test_a_denylisted_agents_terminals_are_out_of_reach() -> None:
+    """They are neither listed nor opened, ended, or launched."""
+    dashboard = _terminal_app()
+    with patch(
+        "vauxhall.dashboard.app.settings.dashboard.agent_denylist", ["Claude Code"]
+    ):
+        dashboard.terminals.post(
+            "terminals-found", [_terminal(), _terminal("h2", "Codex")]
+        )
+        listed = _listed(dashboard)
+        opened = json.loads(dashboard.ipc.open_terminal("h1"))
+        ended = json.loads(dashboard.ipc.end_agent("h1"))
+        launched = dashboard.launch_agent(Path("/"), "claude")
+
+    assert [terminal["handle"] for terminal in listed] == ["h2"]
+    [(name, sent)] = _sent(dashboard)
+    assert name == "terminals-changed"
+    assert [terminal["handle"] for terminal in sent] == ["h2"]
+    assert opened == ended == {"ok": False, "error": "No such terminal"}
+    assert launched == {"ok": False, "error": "Claude Code is on the agent denylist"}
+    assert dashboard.terminals.calls == []
+
+
+def test_open_terminal_issues_a_token_for_a_known_handle() -> None:
+    """The page gets what it needs to connect and to style the terminal."""
+    socket = MagicMock()
+    socket.issue.return_value = "token-1"
+    dashboard = _terminal_app(_terminal(), socket=socket)
+
+    opened = json.loads(dashboard.ipc.open_terminal("h1"))
+    refused = json.loads(dashboard.ipc.open_terminal("h2"))
+
+    assert opened == {"ok": True, "token": "token-1", "nonce": "page-nonce"}
+    assert refused == {"ok": False, "error": "No such terminal"}
+    socket.issue.assert_called_once_with("h1")
+
+
+def test_open_terminal_without_a_socket_is_refused() -> None:
+    """An app that serves no terminal says so."""
+    dashboard = DashboardApp(
+        MagicMock(), queue_to_ui=run_now, create_terminals=FakeTerminals
+    )
+    dashboard.terminals.post("terminals-found", [_terminal()])
+
+    assert json.loads(dashboard.ipc.open_terminal("h1"))["ok"] is False
+    payload = json.dumps({"handle": "h1", "token": "t", "controlling": True})
+    assert json.loads(dashboard.ipc.control_terminal(payload)) == {"ok": False}
+
+
+@pytest.mark.parametrize("granted", [True, False])
+def test_control_terminal_asks_the_socket(
+    granted: bool,  # noqa: FBT001
+) -> None:
+    """The socket decides, by the token of the attachment."""
+    socket = MagicMock()
+    socket.set_control.return_value = granted
+    dashboard = _terminal_app(_terminal(), socket=socket)
+    payload = json.dumps({"handle": "h1", "token": "t", "controlling": True})
+
+    assert json.loads(dashboard.ipc.control_terminal(payload)) == {"ok": granted}
+
+    socket.set_control.assert_called_once_with("h1", "t", controlling=True)
+
+
+def test_a_denylisted_agents_terminal_can_only_be_released() -> None:
+    """Its page may stop typing, but not start, while the terminal is open."""
+    socket = MagicMock()
+    socket.set_control.return_value = True
+    dashboard = _terminal_app(_terminal(), socket=socket)
+    take, release = (
+        json.dumps({"handle": "h1", "token": "t", "controlling": controlling})
+        for controlling in (True, False)
+    )
+
+    with patch(
+        "vauxhall.dashboard.app.settings.dashboard.agent_denylist", ["Claude Code"]
+    ):
+        taken = json.loads(dashboard.ipc.control_terminal(take))
+        released = json.loads(dashboard.ipc.control_terminal(release))
+
+    assert taken == {"ok": False}
+    assert released == {"ok": True}
+    socket.set_control.assert_called_once_with("h1", "t", controlling=False)
+
+
+def test_launch_and_end_only_start_the_work(tmp_path: Path) -> None:
+    """The bridge answers at once, and leaves an open terminal to end by itself."""
+    socket = MagicMock()
+    dashboard = _terminal_app(_terminal(), socket=socket)
+    payload = json.dumps({"path": str(tmp_path), "agent": "codex"})
+
+    assert json.loads(dashboard.ipc.launch_agent(payload)) == {"ok": True}
+    assert json.loads(dashboard.ipc.end_agent("h1")) == {"ok": True}
+    assert json.loads(dashboard.ipc.end_agent("h2")) == {
+        "ok": False,
+        "error": "No such terminal",
+    }
+
+    assert dashboard.terminals.calls == [("launch", "codex", tmp_path), ("end", "h1")]
+    assert socket.mock_calls == []
+
+
+def test_launch_is_refused_with_the_reason_when_unavailable(tmp_path: Path) -> None:
+    """The page can show why no agent starts."""
+    dashboard = _terminal_app(reason="Terminals need tmux")
+    payload = json.dumps({"path": str(tmp_path), "agent": "codex"})
+
+    assert json.loads(dashboard.ipc.launch_agent(payload)) == {
+        "ok": False,
+        "error": "Terminals need tmux",
+    }
+    assert json.loads(dashboard.ipc.get_terminals()) == {
+        "unavailable": "Terminals need tmux",
+        "terminals": [],
+    }
+    assert dashboard.terminals.calls == []
+
+
+def test_the_worker_runs_only_while_the_app_does() -> None:
+    """It starts with the UI loop, and closing it ends no session."""
+    app = MagicMock()
+    app.run.side_effect = RuntimeError("UI failed")
+    dashboard = DashboardApp(app, create_terminals=FakeTerminals)
+    assert dashboard.terminals.calls == []
+
+    with (
+        patch("vauxhall.dashboard.app.DashboardSubscriber"),
+        pytest.raises(RuntimeError, match="UI failed"),
+    ):
+        dashboard.run("http://127.0.0.1:1/index.html")
+
+    assert dashboard.terminals.calls == [("start",), ("close", SHUTDOWN_CLOSE_SECONDS)]
+
+
+@pytest.mark.skipif(importlib.util.find_spec("diavlos") is None, reason="needs diavlos")
+def test_a_launched_agent_is_linked_and_outlives_the_dashboard(
+    host: "TerminalHost",
+) -> None:
+    """The bridge launches a real session, which the next dashboard finds linked."""
+    from tests.dashboard.terminal_host import wait_until  # noqa: PLC0415
+
+    host.agent("exec cat")
+    queue = DeferredQueue()
+    app = MagicMock()
+    dashboard = DashboardApp(
+        app,
+        queue_to_ui=queue.wrap,
+        create_terminals=partial(Terminals, registry=host.registry),
+    )
+
+    def wait_for(name: str) -> Any:  # noqa: ANN401
+        """Run events until the window receives one."""
+        wait_until(lambda: queue.run() or name in dict(_sent(dashboard)), name)
+        return dict(_sent(dashboard))[name]
+
+    def saved_card(handle: str) -> object:
+        """Read a terminal's card from the registry."""
+        return host.record(handle)["user_data"]["card"]
+
+    def use() -> None:
+        """Launch an agent, whose first hook then reports, and close the window."""
+        dashboard.ipc.set_ready()
+        payload = json.dumps({"path": str(host.root), "agent": "claude"})
+        assert json.loads(dashboard.ipc.launch_agent(payload)) == {"ok": True}
+        handle = wait_for("launch-done")["handle"]
+        details = {"tunnel_session": handle}
+        dashboard.on_telemetry(_launched_event(details=details))
+        queue.run()
+        wait_until(lambda: saved_card(handle) is not None, "the saved link")
+
+    app.run.side_effect = use
+    with patch("vauxhall.dashboard.app.DashboardSubscriber"):
+        dashboard.run("http://127.0.0.1:1/index.html")
+
+    [handle] = host.handles()
+    assert host.status(handle).value == "active"
+    assert saved_card(handle) == [*CARD]

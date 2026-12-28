@@ -19,7 +19,8 @@ import pytest
 from diavlos import Diavlos, LocalTransport, SessionFactory, SessionStatus
 from diavlos.cli import RegistryFile
 
-from vauxhall.dashboard.terminal_child import child_environment, create_argv
+from vauxhall.dashboard.terminal_child import create_argv
+from vauxhall.dashboard.terminals import child_environment
 
 WAIT_SECONDS = 15
 

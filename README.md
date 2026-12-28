@@ -393,8 +393,7 @@ agents it launched, and never stores, logs, or publishes terminal output.
 - [docs/privacy.md](docs/privacy.md) lists every field each integration
   publishes, where data is kept, and how to limit it.
 
-Report vulnerabilities through the repository's
-[security advisories](https://github.com/ipapadop/vauxhall/security/advisories).
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Known limitations
 

@@ -6,6 +6,7 @@
 from functools import partial
 from typing import Any
 
+from vauxhall.core.json_types import is_json_object
 from vauxhall.hooks import events, runner, scratch
 from vauxhall.hooks.identity import resolve_session_id
 from vauxhall.hooks.text import message_text
@@ -86,7 +87,7 @@ def _handle_post_tool(input_data: dict[str, Any]) -> events.Telemetry:
         state, with the tool details and duration.
     """
     response = input_data.get("tool_response")
-    interrupted = isinstance(response, dict) and (
+    interrupted = is_json_object(response) and (
         response.get("interrupted") is True or events.is_cancelled(response)
     )
     outcome = (

@@ -14,6 +14,7 @@ from typing import Any
 from vauxhall.core.config import load_config_data
 from vauxhall.core.config_store import user_config_path
 from vauxhall.core.files import write_json_atomically
+from vauxhall.core.json_types import is_json_array, is_json_object
 from vauxhall.core.logging import get_logger
 from vauxhall.core.telemetry import identity_validation_error
 
@@ -47,7 +48,7 @@ def _is_valid_card(card: object) -> bool:
     Returns:
         Whether every required field is present and within its bounds.
     """
-    if not isinstance(card, dict) or identity_validation_error(card) is not None:
+    if not is_json_object(card) or identity_validation_error(card) is not None:
         return False
     return _is_last_seen(card.get("last_seen"))
 
@@ -65,7 +66,7 @@ def clean_cards(data: object) -> list[dict[str, Any]]:
         list[dict[str, Any]]: The valid entries, newest last-seen kept for a
             repeated agent and session, capped to a defensive maximum count.
     """
-    if not isinstance(data, list):
+    if not is_json_array(data):
         return []
 
     by_identity: dict[tuple[str, str], dict[str, Any]] = {}

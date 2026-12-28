@@ -11,6 +11,7 @@ from typing import Any
 from vauxhall.core.config import load_config_data
 from vauxhall.core.config_store import user_config_path
 from vauxhall.core.files import write_json_atomically
+from vauxhall.core.json_types import is_json_object
 from vauxhall.core.logging import get_logger
 from vauxhall.dashboard.config import UIConfig
 
@@ -78,7 +79,7 @@ def _clean_window(window: object) -> dict[str, Any]:
     Returns:
         The values that are in range, dropping the rest.
     """
-    if not isinstance(window, dict):
+    if not is_json_object(window):
         return {}
     cleaned: dict[str, Any] = {}
     for key, (minimum, maximum) in _SIZE_LIMITS.items():
@@ -103,7 +104,7 @@ def clean_ui_state(data: object) -> dict[str, Any]:
         dict[str, Any]: The valid preferences, window geometry, and install
             directory.
     """
-    if not isinstance(data, dict):
+    if not is_json_object(data):
         return {}
     cleaned: dict[str, Any] = {
         key: data[key]

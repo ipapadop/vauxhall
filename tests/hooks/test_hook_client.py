@@ -376,6 +376,8 @@ def test_publish_uses_hook_settings_by_default(tmp_path: Path) -> None:
     assert mqtt_client.connected_to == ("hook_host", 9999, 1)
 
 
+# paho-mqtt doesn't close its socket when the TLS handshake fails.
+@pytest.mark.filterwarnings("ignore:unclosed <ssl.SSLSocket:ResourceWarning")
 def test_publish_gives_up_on_a_stalled_tls_handshake() -> None:
     """A broker that accepts the connection but never answers can't hold a hook.
 

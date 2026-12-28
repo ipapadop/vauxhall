@@ -131,7 +131,7 @@ def describe_settings(config: DashboardConfig) -> dict[str, Any]:
     sources = field_sources(DASHBOARD_FILE, DashboardConfig)
     hooks_mqtt, hooks_error = _hooks_mqtt()
 
-    described = []
+    described: list[dict[str, object]] = []
     for section in fields(config):
         section_config = getattr(config, section.name)
         for field in fields(section_config):

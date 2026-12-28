@@ -18,6 +18,7 @@ from vauxhall.core.config import (
     load_config_data,
 )
 from vauxhall.core.files import write_json_atomically
+from vauxhall.core.json_types import is_json_object
 
 
 @dataclass(frozen=True)
@@ -84,10 +85,10 @@ def field_sources(filename: str, config_type: type[Any]) -> dict[str, FieldSourc
     editable = location in (None, str(user_config_path(filename).resolve()))
 
     environment = saver_environment(config_type)
-    sources = {}
+    sources: dict[str, FieldSource] = {}
     for section, values in asdict(config_type()).items():
         section_data = data.get(section, {})
-        if not isinstance(section_data, dict):
+        if not is_json_object(section_data):
             message = f"{location}: {section} must be an object, got {section_data!r}"
             raise ConfigurationError(message)
         for key in values:

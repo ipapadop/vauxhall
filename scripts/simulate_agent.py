@@ -156,7 +156,7 @@ if __name__ == "__main__":
         args.num_agents,
         args.num_transitions,
     )
-    threads = []
+    threads: list[threading.Thread] = []
     for i in range(args.num_agents):
         # Each agent runs in its own thread to simulate concurrent activity
         t = threading.Thread(

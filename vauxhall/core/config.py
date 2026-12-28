@@ -10,6 +10,8 @@ from dataclasses import MISSING, Field, dataclass, field, fields
 from pathlib import Path
 from typing import Any, TypeVar
 
+from vauxhall.core.json_types import is_json_array, is_json_object
+
 T = TypeVar("T")
 
 HOOKS_FILE = "vauxhall_hooks.json"
@@ -208,7 +210,7 @@ def load_config_data(config_path: Path) -> dict[str, Any]:
         message = f"{resolved_path}: Could not read configuration: {e}"
         raise ConfigurationError(message) from e
 
-    if not isinstance(data, dict):
+    if not is_json_object(data):
         message = (
             f"{resolved_path}: top-level configuration must be an object, got {data!r}"
         )
@@ -305,7 +307,7 @@ class ConfigResolver:
         self._ensure_json_loaded()
         assert self._json_data is not None
         section_data = self._json_data.get(section, {})
-        if not isinstance(section_data, dict):
+        if not is_json_object(section_data):
             source = str(self.config_path) if self.config_path else "configuration"
             message = f"{source}: {section} must be an object, got {section_data!r}"
             raise ConfigurationError(message)
@@ -374,7 +376,7 @@ class ConfigResolver:
         if source.startswith("VAUXHALL_"):
             value = self._cast_environment_value(value, source, section, key, default)
         elif type(value) is not type(default) or (
-            isinstance(value, list) and not all(isinstance(item, str) for item in value)
+            is_json_array(value) and not all(isinstance(item, str) for item in value)
         ):
             raise ConfigurationError.invalid_value(
                 source, section, key, value, self._expected(metadata, default)
@@ -452,7 +454,7 @@ class ConfigResolver:
                 raise ConfigurationError.invalid_value(
                     source, section, key, value, "an integer"
                 ) from error
-        if isinstance(default, list):
+        if is_json_array(default):
             raise ConfigurationError.invalid_value(
                 source, section, key, value, "a value only settable via a config file"
             )
@@ -474,7 +476,7 @@ class ConfigResolver:
             else "an integer"
             if isinstance(default, int)
             else "a list of strings"
-            if isinstance(default, list)
+            if is_json_array(default)
             else "a string"
         )
         if metadata.get("non_empty"):

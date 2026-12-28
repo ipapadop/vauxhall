@@ -10,6 +10,7 @@ A handler translates one hook event into a state and its details, or into
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from vauxhall.core.json_types import is_json_array, is_json_object
 from vauxhall.hooks.scratch import record_tool_start, tool_use_identity
 from vauxhall.hooks.text import message_text
 
@@ -39,7 +40,7 @@ def is_cancelled(response: dict[str, Any]) -> bool:
         return True
     candidates = [response.get(key) for key in ("code", "status", "name")]
     error = response.get("error")
-    if isinstance(error, dict):
+    if is_json_object(error):
         candidates.extend(error.get(key) for key in ("code", "status", "name"))
     return any(
         isinstance(value, str) and value.lower() in _CANCELLATION_MARKERS
@@ -57,12 +58,12 @@ def question_prompt(tool_input: object) -> str:
         The questions joined by newlines, or a generic prompt when the input
         carries none.
     """
-    questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
-    if isinstance(questions, list):
+    questions = tool_input.get("questions") if is_json_object(tool_input) else None
+    if is_json_array(questions):
         prompt = "\n".join(
             question["question"]
             for question in questions
-            if isinstance(question, dict) and isinstance(question.get("question"), str)
+            if is_json_object(question) and isinstance(question.get("question"), str)
         )
         if prompt:
             return prompt
@@ -87,7 +88,7 @@ def tool_details(
     details: dict[str, Any] = {"tool": tool_name}
     tool_input = input_data.get("tool_input")
     field = command_fields.get(tool_name)
-    if field is not None and isinstance(tool_input, dict):
+    if field is not None and is_json_object(tool_input):
         command = tool_input.get(field)
         if isinstance(command, str):
             details["cmd"] = command
@@ -141,9 +142,7 @@ def permission_request_telemetry(input_data: dict[str, Any]) -> Telemetry:
         The waiting state, the tool details, and the prompt to show.
     """
     tool_input = input_data.get("tool_input")
-    description = (
-        tool_input.get("description") if isinstance(tool_input, dict) else None
-    )
+    description = tool_input.get("description") if is_json_object(tool_input) else None
     prompt = description if isinstance(description, str) and description else None
     return "Waiting for Input", {
         **tool_details(input_data, {}),

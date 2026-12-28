@@ -177,11 +177,10 @@ class FakeBroker:
                 continue
             except OSError:
                 return
-            with sock:
-                self._attempts.put(self._handle(sock))
+            self._attempts.put(self._handle(sock))
 
     def _handle(self, sock: socket.socket) -> Attempt:
-        """Read one connection's CONNECT packet.
+        """Read one connection's CONNECT packet, then close the connection.
 
         Args:
             sock: The accepted socket.
@@ -205,4 +204,6 @@ class FakeBroker:
             sock.sendall(_CONNACK_ACCEPTED)
         except OSError as error:
             return Attempt(None, error, common_name)
+        finally:
+            sock.close()
         return Attempt(connect, None, common_name)

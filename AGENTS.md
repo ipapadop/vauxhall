@@ -813,6 +813,8 @@ All contributors, including AI agents, must:
    - A warning fails the test, such as one about an unclosed file or a coroutine
      that is never awaited. Fix its cause. If a dependency causes it, ignore that
      one message on the test with `pytest.mark.filterwarnings`.
+   - On Linux, CI fails if a test in the default suite is skipped. If one needs a
+     program, install it in the `test` job of `test.yml`.
    - Avoid monkeypatching where possible. Prefer dependency injection and
      explicit fakes. Use monkeypatching when these alternatives are impractical.
 3. **Coverage**: Both suites have a floor that CI enforces, so a change that

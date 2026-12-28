@@ -729,8 +729,10 @@ process implements.
       entry for it (`scripts/release_notes.py`);
    3. builds the sdist, and the wheel from that sdist, each in an isolated
       build environment, with timestamps taken from the tagged commit;
-   4. runs `twine check --strict`, installs the wheel into a clean
-      environment, and runs `vauxhall-hook-install --help` from it;
+   4. runs `twine check --strict`, then, in a separate job, installs the wheel
+      into a clean environment and runs `vauxhall-hook-install --help` from it.
+      The job is separate because the wheel's dependencies aren't locked, and
+      must not be able to change the files;
    5. signs an attestation of where and how the files were built;
    6. creates a draft GitHub release with the wheel, the sdist, and a
       `SHA256SUMS` file, using the changelog entry as its notes, and then
@@ -752,7 +754,8 @@ the release files. To check that this repository's workflow built a file, run
 These settings are configured on GitHub, not in the repository. The ruleset for
 `main` should require the checks `ci-passed`, `lint`, `secrets`, and
 `dependency-review`. `ci-passed` stands for every job of the CI workflow, so a
-new job there must be added to its `needs`.
+new job there must be added to its `needs`, which `tests/test_workflows.py`
+checks.
 
 Two more settings protect published releases:
 

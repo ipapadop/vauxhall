@@ -55,18 +55,6 @@ jobs:
           uv build --out-dir dist
       - name: Check distribution metadata
         run: uv run --locked --only-group test twine check --strict dist/*
-      - name: Smoke-test the built wheel
-        working-directory: ${{ runner.temp }}
-        run: |
-          uv venv smoke
-          uv pip install --python smoke "$GITHUB_WORKSPACE"/dist/*.whl
-          smoke/bin/vauxhall-hook-install --help
-          smoke/bin/python -c "
-          import sys
-          from importlib.metadata import version
-          import vauxhall.hooks.client
-          assert 'v' + version('vauxhall') == sys.argv[1], sys.argv[1]
-          " "$GITHUB_REF_NAME"
       - name: Record checksums
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS
@@ -78,8 +66,35 @@ jobs:
             notes.md
           if-no-files-found: error
 
-  github-release:
+  # A job of its own, because it installs the newest dependencies, which aren't
+  # locked. They must not be able to change the files that are released.
+  smoke-test:
     needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Smoke-test the built wheel
+        run: |
+          uv venv smoke
+          uv pip install --python smoke release/dist/*.whl
+          smoke/bin/vauxhall-hook-install --help
+          smoke/bin/python -c "
+          import sys
+          from importlib.metadata import version
+          import vauxhall.hooks.client
+          assert 'v' + version('vauxhall') == sys.argv[1], sys.argv[1]
+          " "$GITHUB_REF_NAME"
+
+  github-release:
+    needs: [ build, smoke-test ]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

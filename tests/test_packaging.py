@@ -373,9 +373,14 @@ def test_wheel_exposes_complete_package_metadata(tmp_path: Path) -> None:
         "vauxhall": "vauxhall.dashboard.main:main",
         "vauxhall-hook-install": "vauxhall.hooks.cli:main",
     }
+    requirements = metadata.get_all("Requires-Dist")
     assert (
         'pyloid>=0.27.2; python_version < "3.14" and extra == "dashboard"'
-        in metadata.get_all("Requires-Dist")
+        in requirements
+    )
+    assert (
+        'diavlos<0.2,>=0.1.0; (sys_platform == "linux" and python_version < "3.14")'
+        ' and extra == "dashboard"' in requirements
     )
 
 

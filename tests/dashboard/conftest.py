@@ -23,3 +23,9 @@ collect_ignore = (
         "test_ui_state.py",
     ]
 )
+
+# diavlos is installed only where the dashboard can open terminals.
+if importlib.util.find_spec("diavlos"):
+    from tests.dashboard.terminal_host import host  # noqa: F401
+else:
+    collect_ignore += ["test_terminal_child.py", "test_terminal_sessions.py"]

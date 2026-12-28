@@ -114,6 +114,12 @@ variable. If none is available, the hook skips the event. An ID that would
 exceed 256 characters is replaced by its SHA-256 hash, keeping the source
 prefix (`native-sha256:<hex>`), so it stays stable and distinct.
 
+When the `VAUXHALL_TUNNEL_SESSION` environment variable names the terminal
+session an agent runs in, the built-in hooks publish it as
+`details.tunnel_session` with every event. The handle is 1–40 ASCII letters,
+digits, `_`, `.`, or `-`, starting with a letter or digit; any other value is
+ignored. An event that already has 16 `details` entries is published without it.
+
 The built-in hooks also shorten any `details` string over 4,096 characters,
 such as a long prompt or command, to its first 4,095 characters and an
 ellipsis, so the event is still published. A long shell command, such as a

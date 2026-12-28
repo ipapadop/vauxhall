@@ -25,7 +25,7 @@ _IDENTITY_FIELD_LIMITS = {
     "state": 32,
     "env": 16,
 }
-_MAX_DETAIL_COUNT = 16
+MAX_DETAIL_COUNT = 16
 _MAX_DETAIL_KEY_LENGTH = 64
 _NUMERIC_DETAIL_FIELDS = frozenset({"tokens", "duration"})
 
@@ -43,7 +43,7 @@ def _is_valid_details(details: object) -> bool:
         return False
     # Not is_json_object: a producer in Python can pass keys that aren't strings.
     entries = cast("dict[object, object]", details)
-    return len(entries) <= _MAX_DETAIL_COUNT and all(
+    return len(entries) <= MAX_DETAIL_COUNT and all(
         _is_valid_detail(key, value) for key, value in entries.items()
     )
 

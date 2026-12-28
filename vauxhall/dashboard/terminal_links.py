@@ -19,6 +19,10 @@ _REPLACED = frozenset({"clear", "resume"})
 # has resumed the same session.
 _LATE_SECONDS = 10
 
+# How many handles that no terminal has yet are remembered. Any publisher on the
+# broker can invent one.
+EARLY_LIMIT = 100
+
 
 @dataclasses.dataclass
 class Terminal:
@@ -50,16 +54,23 @@ class LinkTable:
         self._terminals: dict[str, Terminal] = {}
         # The card that each terminal last lost, and when.
         self._released: dict[str, tuple[Card, float]] = {}
+        # The first card that reported each handle since the last list.
+        self._early: dict[str, Card] = {}
 
-    def replace(self, terminals: Iterable[Terminal]) -> None:
+    def replace(self, terminals: Iterable[Terminal]) -> list[Terminal]:
         """Take a new list of running terminals.
 
         A terminal already in the table keeps its card, because its link may
         have changed after the list was read from the registry. A new one
-        doesn't get a saved card whose session has been replaced since then.
+        doesn't get a saved card whose session has been replaced since then. An
+        unlinked one gets the card that reported its handle before this list,
+        because an agent can run before its terminal is listed.
 
         Args:
             terminals: The terminals, with their saved cards.
+
+        Returns:
+            The terminals that got such a card.
         """
         current = {}
         for terminal in terminals:
@@ -74,6 +85,12 @@ class LinkTable:
             if handle in current
         }
         self._terminals = current
+        early, self._early = self._early, {}
+        return [
+            terminal
+            for handle, card in early.items()
+            if (terminal := self._link(handle, card)) is not None
+        ]
 
     def observe(
         self, telemetry: dict[str, Any]
@@ -111,20 +128,18 @@ class LinkTable:
             elif isinstance(handle, str) and handle not in self._terminals:
                 # The registry hasn't been read yet, and may still name the card.
                 self._released.setdefault(handle, (card, self._clock()))
+                if self._early.get(handle) == card:
+                    del self._early[handle]
             return telemetry, linked
         local = {"env": "local", **telemetry}
         if linked is not None:
             return local, None
-        terminal = self._terminals.get(handle) if isinstance(handle, str) else None
-        if (
-            terminal is None
-            or terminal.card is not None
-            or terminal.name != telemetry["agent"]
-            or self._just_released(terminal.handle, card)
-        ):
+        if not isinstance(handle, str):
             return telemetry, None
-        terminal.card = card
-        return local, terminal
+        if handle not in self._terminals and len(self._early) < EARLY_LIMIT:
+            self._early.setdefault(handle, card)
+        terminal = self._link(handle, card)
+        return (telemetry if terminal is None else local), terminal
 
     def snapshot(self) -> list[dict[str, Any]]:
         """Return the terminals as JSON-compatible values.
@@ -133,6 +148,28 @@ class LinkTable:
             One entry per terminal, with the fields of ``Terminal``.
         """
         return [dataclasses.asdict(terminal) for terminal in self._terminals.values()]
+
+    def _link(self, handle: str, card: Card) -> Terminal | None:
+        """Link a card to the terminal whose handle it reported, if it may.
+
+        Args:
+            handle: The handle.
+            card: The card.
+
+        Returns:
+            The terminal, or ``None`` if nothing changed.
+        """
+        terminal = self._terminals.get(handle)
+        if (
+            terminal is None
+            or terminal.card is not None
+            or terminal.name != card[0]
+            or self._just_released(handle, card)
+            or any(other.card == card for other in self._terminals.values())
+        ):
+            return None
+        terminal.card = card
+        return terminal
 
     def _just_released(self, handle: str, card: Card) -> bool:
         """Return whether a terminal lost a card so recently that events may be late.

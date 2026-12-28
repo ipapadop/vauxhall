@@ -205,7 +205,8 @@ class DashboardApp:
                 return
             self.last_status = data = message
         if name == "terminals-found" and is_json_array(data):
-            self.links.replace(data)
+            for linked in self.links.replace(data):
+                self.terminals.save_link(linked)
         elif name == "agent-update" and is_json_object(data):
             # Also when nothing is launched: it removes the terminal's handle,
             # which the page must not take for a detail of the event.

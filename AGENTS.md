@@ -497,7 +497,8 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   dashboard doesn't see leaves the terminal on the older card, as does a new
   Codex conversation, because Codex reports no such reason. One that arrives
   before the first registry reading is remembered, so `replace` doesn't restore
-  the old link. A session resumed in a second launched terminal stays linked to
+  the old link. So is the first card that reports a handle before its terminal is
+  listed, for up to `EARLY_LIMIT` handles, and `replace` links it. A session resumed in a second launched terminal stays linked to
   the first while that one runs. Links are telemetry-based, so a publisher on the
   broker can move a terminal to a card of its choice with a forged `clear` and a
   new session ID. `observe` also removes `tunnel_session` from every event.

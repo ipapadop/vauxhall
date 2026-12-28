@@ -761,6 +761,17 @@ def test_a_new_link_follows_its_update_and_is_saved() -> None:
     assert dashboard.terminals.calls == [("save_link", "h1", CARD)]
 
 
+def test_a_link_found_with_the_terminal_is_saved() -> None:
+    """An agent's first event can arrive before its terminal is listed."""
+    dashboard = _terminal_app()
+    dashboard.on_telemetry(_launched_event())
+
+    dashboard.terminals.post("terminals-found", [_terminal()])
+
+    assert [terminal["card"] for terminal in _sent(dashboard)[-1][1]] == [CARD]
+    assert dashboard.terminals.calls == [("save_link", "h1", CARD)]
+
+
 def test_a_replaced_session_releases_its_terminal() -> None:
     """After /clear the page may link the terminal to the next card."""
     dashboard = _terminal_app(_terminal(card=CARD))

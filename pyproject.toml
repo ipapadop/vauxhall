@@ -120,6 +120,12 @@ extend-select = ["I"]
 convention = "google"
 ignore-var-parameters = true  # ignore missing documentation for *args and **kwargs parameters
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.TYPE_CHECKING".msg = "Import names for annotations normally."
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["TID251"]
+
 [tool.ruff.lint.flake8-copyright]
 notice-rgx = "(?i)SPDX-FileCopyrightText: \\d{4}"
 

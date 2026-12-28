@@ -636,7 +636,7 @@ All contributors, including AI agents, must:
      contents untyped. Narrow other external data with `isinstance` and a
      `cast`.
    - Import names for annotations normally, not under `typing.TYPE_CHECKING`.
-     `tests/test_static_conventions.py` enforces this.
+     Ruff enforces this in `vauxhall/` and `scripts/`.
    - Use `pathlib.Path` for local paths when practical.
    - In a new class, order the methods: special methods, public methods, then
      private helpers.

@@ -102,6 +102,23 @@ def test_create_starts_the_agent_with_its_handle(
     assert record["data"]["session_name"].startswith("vauxhall-claude-")
 
 
+def test_create_survives_a_question_of_the_shell(host: TerminalHost) -> None:
+    """A startup file that asks for one key doesn't eat the start of the command.
+
+    Args:
+        host: The private terminal host.
+    """
+    startup = host.home / ".bash_profile"
+    with startup.open("a", encoding="utf-8") as file:
+        file.write("read -r -n 1 -p 'Update now? [y/N] '\n")
+    seen = host.root / "seen"
+    host.agent(f"touch {seen}; exec cat")
+
+    host.create(host.root)
+
+    wait_until(seen.exists, "the agent to start")
+
+
 def test_a_missing_program_leaves_a_readable_terminal(
     host: TerminalHost,
     monkeypatch: pytest.MonkeyPatch,

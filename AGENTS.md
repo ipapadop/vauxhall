@@ -539,7 +539,8 @@ the new stale threshold and card limit back to the UI.
   `VAUXHALL_*`, which can hold the MQTT password, Pyloid's Qt variables,
   `TMUX`, and `TMUX_PANE`: a new tmux server keeps its creator's environment.
   `create` types `env VAUXHALL_TUNNEL_SESSION=<handle> sh -c 'exec <program>' &&
-  exit` into the user's shell, so a failed start stays readable. A creation
+  exit` into the user's shell, so a failed start stays readable. A space before
+  it is for a startup file that asks for one key, which would take the `e`. A creation
   that takes over 60 seconds gets one SIGINT, which rolls it back, and SIGKILL
   only 20 seconds later, because a kill can leave a session behind. Shutdown
   sends the SIGINT too, but no SIGKILL: the child finishes its cleanup after the

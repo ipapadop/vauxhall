@@ -1,10 +1,11 @@
 name: Security
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main ]
+  # Also for a pull request that is based on another one.
   pull_request:
-    branches: [ main ]
   schedule:
     - cron: '17 4 * * 1'
 

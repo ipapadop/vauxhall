@@ -6,10 +6,14 @@
     "node": ">=20.19.0"
   },
   "scripts": {
+    "lint": "eslint --max-warnings 0 .",
     "test": "node --test --test-isolation=none tests/dashboard/ui/*.test.js",
     "test:coverage": "node --test --test-isolation=none --experimental-test-coverage --test-coverage-include=vauxhall/dashboard/ui/js/** --test-coverage-lines=97 --test-coverage-branches=91 --test-coverage-functions=95 tests/dashboard/ui/*.test.js"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
     "linkedom": "0.18.15"
   }
 }

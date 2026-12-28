@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 Yiannis Papadopoulos <2738325+ipapadop@users.noreply.github.com>
+# SPDX-License-Identifier: MIT
+
+name: Bug report
+description: Something doesn't work as documented.
+labels: [ bug ]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        See [troubleshooting](https://github.com/ipapadop/vauxhall/blob/main/docs/troubleshooting.md) first. This issue is public, so remove prompts, commands, paths, and passwords from what you paste.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: dropdown
+    id: agents
+    attributes:
+      label: Agents
+      multiple: true
+      options:
+        - Claude Code
+        - Codex
+        - Gemini CLI
+        - Another agent
+        - None
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: Give the Vauxhall version or commit, and the versions of the operating system, Python, and the agent.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Set VAUXHALL_LOGGING_LEVEL=DEBUG to get more detail.
+      render: text

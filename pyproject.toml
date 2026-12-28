@@ -149,14 +149,15 @@ testpaths = ["tests"]
 # The packaged tests download and install the dashboard's Qt dependencies, or
 # need QtWebEngine's system libraries, so they run in their own CI job rather
 # than on every suite run.
-addopts = ["--strict-markers", "-m", "not packaged"]
+addopts = ["-m", "not packaged"]
+strict = true
 # In seconds for each test, so that a hang names the test instead of using up
 # the CI job.
 timeout = 120
 filterwarnings = [
-    "error:coroutine .* was never awaited:RuntimeWarning",
-    # Such a coroutine is reported when it is collected, as this warning.
-    "error::pytest.PytestUnraisableExceptionWarning",
+    "error",
+    # Pyloid sets deprecated Qt attributes when it is imported.
+    "ignore:Enum value 'Qt.*' is marked as deprecated:DeprecationWarning",
 ]
 markers = [
     "packaged: starts the dashboard from the built wheel, or shows its page in QtWebEngine",

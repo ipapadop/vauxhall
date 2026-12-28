@@ -228,3 +228,29 @@ jobs:
             libxtst6
       - name: Start the packaged dashboard
         run: uv run --locked pytest -m packaged
+
+  ci-passed:
+    # The one check of this workflow for the rule on main to require, so that the
+    # matrix can change without editing the rule. List every other job here.
+    if: always()
+    needs:
+      - frontend
+      - test
+      - coverage
+      - lowest-dependencies
+      - package
+      - sdist
+      - packaged-dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # A skipped required check counts as passed, so this job always runs and
+      # fails unless every job succeeded.
+      - name: Check that every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [[ "$result" == success ]] || exit 1
+          done

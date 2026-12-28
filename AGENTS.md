@@ -129,8 +129,9 @@ and the backend pushes the new stale threshold and card limit back to the UI.
 
 ## Project Structure
 
-- `vauxhall/core/`: Configuration, logging, telemetry validation, and atomic
-  file writes (`files.py`) shared by the dashboard and hooks.
+- `vauxhall/core/`: Configuration, logging, telemetry validation, typed checks
+  of decoded JSON (`json_types.py`), and atomic file writes (`files.py`) shared
+  by the dashboard and hooks.
 - `vauxhall/dashboard/`: The Pyloid dashboard. `main.py` starts the process
   (instance lock, Chromium flags, UI server); `app.py` holds `DashboardApp`,
   the window and its events. The UI's `app.js` wires the page to modules in
@@ -622,9 +623,10 @@ All contributors, including AI agents, must:
 1. **Code style**: Before committing Python changes, run `ruff format .`,
    `ruff check .`, and `pyright` with the Ruff and Pyright versions pinned in
    `pyproject.toml`'s `lint` group, and fix every error (`ruff check --fix .`
-   fixes many). Pyright checks `vauxhall/` and `scripts/`, not `tests/`, and
-   CI fails on any error. Fix a type error rather than suppress it; where a
-   suppression is unavoidable, use `# pyright: ignore[rule]` naming the rule.
+   fixes many). Pyright checks `vauxhall/` and `scripts/` in strict mode, not
+   `tests/`, and CI fails on any error. Fix a type error rather than suppress
+   it; where a suppression is unavoidable, use `# pyright: ignore[rule]` naming
+   the rule.
    Every Python file must start with the project's SPDX copyright and license
    headers.
    Also run `codespell`, and `zizmor --offline .` after a change to `.github/`.
@@ -636,6 +638,21 @@ All contributors, including AI agents, must:
    - Use Google-style Python docstrings with a concise summary, an `Args:`
      section for parameters (except `self`/`cls`), and a `Returns:` section
      when applicable.
+   - Use no syntax newer than Python 3.11, such as PEP 695 type parameters.
+   - Narrow decoded JSON with `is_json_object` and `is_json_array`
+     (`vauxhall/core/json_types.py`), not `isinstance`, which leaves the
+     contents untyped. Narrow other external data with `isinstance` and a
+     `cast`.
+   - Import names for annotations normally, not under `typing.TYPE_CHECKING`.
+     Ruff enforces this in `vauxhall/` and `scripts/`.
+   - Use `pathlib.Path` for local paths when practical.
+   - In a new class, order the methods: special methods, public methods, then
+     private helpers.
+   - Log through a module-level `logger`, with lazy formatting, such as
+     `logger.info("message %s", value)`. Log a change of state at `INFO`, a
+     problem that no exception reports at `WARNING`, and the steps in between at
+     `DEBUG`. Don't log an error that you raise. Never log telemetry details,
+     tokens, or passwords.
 2. **Testing**: All tests must pass before committing.
    - Run `.venv/bin/pytest`. The packaging tests build real wheels, check
      metadata and bundled UI assets, install the wheel into clean environments,
@@ -653,6 +670,11 @@ All contributors, including AI agents, must:
      around every test in the suite. Set up and clean up inside each test,
      with `t.after`; `tests/dashboard/ui/hook_scope.test.js` enforces this.
    - Add unit tests for every new feature and bug fix.
+   - A test fails after 120 seconds. Give one that needs longer, such as a large
+     download, its own `pytest.mark.timeout`.
+   - A warning fails the test, such as one about an unclosed file or a coroutine
+     that is never awaited. Fix its cause. If a dependency causes it, ignore that
+     one message on the test with `pytest.mark.filterwarnings`.
    - Avoid monkeypatching where possible. Prefer dependency injection and
      explicit fakes. Use monkeypatching when these alternatives are impractical.
 3. **Coverage**: Both suites have a floor that CI enforces, so a change that

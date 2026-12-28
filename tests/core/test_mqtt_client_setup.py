@@ -196,6 +196,8 @@ def test_tls_connects_to_a_broker_the_ca_signed(pki: Pki) -> None:
     assert attempt.connect is not None
 
 
+# paho-mqtt doesn't close its socket when the TLS handshake fails.
+@pytest.mark.filterwarnings("ignore:unclosed <ssl.SSLSocket:ResourceWarning")
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [

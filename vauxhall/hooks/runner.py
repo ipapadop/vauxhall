@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from vauxhall.core.config import ConfigurationError
+from vauxhall.core.json_types import is_json_object
 from vauxhall.core.logging import get_logger
 from vauxhall.hooks.events import EventHandler, Telemetry
 from vauxhall.hooks.identity import publishable_workspace, resolve_session_id
@@ -122,7 +123,7 @@ def run_hook(send_telemetry: Callable[[dict[str, Any]], None]) -> None:
             setup_logging(level=hook_settings.logging.level)
             warn_about_workspace_file()
             input_data = json.load(sys.stdin)
-            if isinstance(input_data, dict):
+            if is_json_object(input_data):
                 send_telemetry(input_data)
     except ConfigurationError as error:
         print(error, file=sys.stderr)

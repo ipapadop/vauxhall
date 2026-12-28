@@ -36,7 +36,7 @@ def _use_utf8_output() -> None:
     for stream in (sys.stdout, sys.stderr):
         if stream is not None:
             with suppress(AttributeError, OSError, ValueError):
-                stream.reconfigure(  # pyright: ignore[reportAttributeAccessIssue]
+                stream.reconfigure(  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
                     encoding="utf-8", errors="replace"
                 )
 

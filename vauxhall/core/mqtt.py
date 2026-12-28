@@ -33,4 +33,4 @@ def configure_client(client: mqtt.Client, config: MQTTConfig) -> None:
             # An empty password makes an encrypted key fail instead of
             # prompting for a passphrase in a non-interactive hook.
             context.load_cert_chain(config.certfile, config.keyfile, password=b"")
-        client.tls_set_context(context)
+        client.tls_set_context(context)  # pyright: ignore[reportUnknownMemberType]

@@ -3,7 +3,9 @@
 
 """Shared telemetry protocol constants and validation."""
 
-from typing import Any, Final
+from typing import Any, Final, cast
+
+from vauxhall.core.json_types import is_json_object
 
 SCHEMA_VERSION: Final = 1
 REQUIRED_STRING_FIELDS: Final = ("agent", "workspace", "session_id", "state")
@@ -37,21 +39,32 @@ def _is_valid_details(details: object) -> bool:
     Returns:
         Whether the details are a mapping of bounded keys to scalar values.
     """
-    if not isinstance(details, dict) or len(details) > _MAX_DETAIL_COUNT:
+    if not isinstance(details, dict):
         return False
-    for key, value in details.items():
-        if not isinstance(key, str) or len(key) > _MAX_DETAIL_KEY_LENGTH:
-            return False
-        if isinstance(value, str):
-            if len(value) > MAX_DETAIL_STRING_LENGTH:
-                return False
-        elif not isinstance(value, (int, float, bool)) and value is not None:
-            return False
-        if key in _NUMERIC_DETAIL_FIELDS and (
-            isinstance(value, bool) or not isinstance(value, (int, float))
-        ):
-            return False
-    return True
+    # Not is_json_object: a producer in Python can pass keys that aren't strings.
+    entries = cast("dict[object, object]", details)
+    return len(entries) <= _MAX_DETAIL_COUNT and all(
+        _is_valid_detail(key, value) for key, value in entries.items()
+    )
+
+
+def _is_valid_detail(key: object, value: object) -> bool:
+    """Return whether one details entry has a bounded key and scalar value.
+
+    Args:
+        key: The entry's key.
+        value: The entry's value.
+
+    Returns:
+        Whether both are within the schema's bounds.
+    """
+    if not isinstance(key, str) or len(key) > _MAX_DETAIL_KEY_LENGTH:
+        return False
+    if isinstance(value, str) and len(value) > MAX_DETAIL_STRING_LENGTH:
+        return False
+    if key in _NUMERIC_DETAIL_FIELDS:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return value is None or isinstance(value, (str, int, float))
 
 
 def identity_validation_error(payload: dict[str, Any]) -> str | None:
@@ -93,7 +106,7 @@ def telemetry_validation_error(payload: object) -> str | None:  # noqa: PLR0911
         A reason that never repeats the payload's values, or ``None`` when the
         payload is valid.
     """
-    if not isinstance(payload, dict):
+    if not is_json_object(payload):
         return "telemetry payload must be a JSON object"
     if "schema_version" not in payload:
         return "schema_version is required"
@@ -126,5 +139,5 @@ def validate_telemetry(data: object) -> dict[str, Any] | None:
     """
     if telemetry_validation_error(data) is not None:
         return None
-    assert isinstance(data, dict)
+    assert is_json_object(data)
     return dict(data)

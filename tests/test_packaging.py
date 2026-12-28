@@ -543,6 +543,7 @@ def test_wheel_installer_is_independent_of_source_checkout(
 
 
 @pytest.mark.packaged
+@pytest.mark.timeout(900)  # It downloads Qt.
 def test_packaged_dashboard_starts_and_serves_its_ui(
     tmp_path: Path, free_port: int
 ) -> None:

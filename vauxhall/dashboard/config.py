@@ -32,7 +32,7 @@ class UIConfig:
     max_payload_bytes: int = field(
         default=65536, metadata={"min": 1024, "max": 1048576}
     )
-    agent_denylist: list[str] = field(default_factory=list)
+    agent_denylist: list[str] = field(default_factory=list[str])
     # "auto" is Vulkan on Linux, where Qt's default OpenGL backend can leave
     # the window blank on Wayland, and Qt's own choice elsewhere.
     graphics_backend: str = field(

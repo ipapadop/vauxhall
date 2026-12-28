@@ -21,6 +21,7 @@ from uuid import uuid4
 
 from vauxhall import __version__
 from vauxhall.core.files import write_json_atomically
+from vauxhall.core.json_types import is_json_array, is_json_object
 
 WINDOWS_ENCODED_COMMAND_PREFIX = (
     "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
@@ -73,7 +74,7 @@ def is_hook_handler(handler: object, module: str) -> bool:
         Whether the handler runs that module, including the Windows
         base64-encoded command form.
     """
-    if not isinstance(handler, dict) or handler.get("type") != "command":
+    if not is_json_object(handler) or handler.get("type") != "command":
         return False
     command = handler.get("command")
     if not isinstance(command, str):
@@ -128,28 +129,28 @@ def validate_hook_settings(
         TypeError: If the settings, its ``hooks`` mapping, or any event's
             matcher groups and handlers are not the expected shape.
     """
-    if not isinstance(settings, dict):
+    if not is_json_object(settings):
         msg = f"{agent} settings must be a JSON object"
         raise TypeError(msg)
     hooks = settings.get("hooks", {})
-    if not isinstance(hooks, dict):
+    if not is_json_object(hooks):
         msg = f"{agent} hooks must be a JSON object"
         raise TypeError(msg)
     for event, groups in hooks.items():
         if event in option_keys:
             continue
-        if not isinstance(groups, list):
+        if not is_json_array(groups):
             msg = f"{agent} hook event {event!r} must contain a JSON array"
             raise TypeError(msg)
         for group in groups:
-            if not isinstance(group, dict):
+            if not is_json_object(group):
                 msg = f"{agent} hook event {event!r} contains a non-object group"
                 raise TypeError(msg)
             handlers = group.get("hooks")
-            if not isinstance(handlers, list):
+            if not is_json_array(handlers):
                 msg = f"{agent} hook event {event!r} group must contain a hooks array"
                 raise TypeError(msg)
-            if not all(isinstance(handler, dict) for handler in handlers):
+            if not all(is_json_object(handler) for handler in handlers):
                 msg = f"{agent} hook event {event!r} contains a non-object handler"
                 raise TypeError(msg)
 
@@ -244,20 +245,20 @@ def purge_hook_handlers(
         option_keys: Keys under ``hooks`` that hold options rather than events.
     """
     hooks = settings.get("hooks")
-    if not isinstance(hooks, dict):
+    if not is_json_object(hooks):
         return
 
     for event in list(hooks):
         groups = hooks[event]
-        if event in option_keys or not isinstance(groups, list):
+        if event in option_keys or not is_json_array(groups):
             continue
         for group in groups:
-            if isinstance(group, dict) and isinstance(group.get("hooks"), list):
+            if is_json_object(group) and is_json_array(group.get("hooks")):
                 group["hooks"] = [
                     handler for handler in group["hooks"] if not is_owned(handler)
                 ]
         hooks[event] = [
-            group for group in groups if isinstance(group, dict) and group.get("hooks")
+            group for group in groups if is_json_object(group) and group.get("hooks")
         ]
         if not hooks[event]:
             del hooks[event]
@@ -320,12 +321,12 @@ def _hooks_requirement() -> str:
         direct_url = json.loads(recorded or "null")
     except (importlib.metadata.PackageNotFoundError, ValueError):
         direct_url = None
-    if not isinstance(direct_url, dict) or not isinstance(direct_url.get("url"), str):
+    if not is_json_object(direct_url) or not isinstance(direct_url.get("url"), str):
         return f"vauxhall[hooks]=={__version__}"
 
     url = direct_url["url"]
     vcs_info = direct_url.get("vcs_info")
-    if isinstance(vcs_info, dict):
+    if is_json_object(vcs_info):
         url = f"{vcs_info.get('vcs', 'git')}+{url}"
         commit_id = vcs_info.get("commit_id")
         if isinstance(commit_id, str) and commit_id:
@@ -333,7 +334,7 @@ def _hooks_requirement() -> str:
     subdirectory = direct_url.get("subdirectory")
     if isinstance(subdirectory, str) and subdirectory:
         url = f"{url}#subdirectory={subdirectory}"
-    if isinstance(vcs_info, dict) and not urlsplit(direct_url["url"]).netloc:
+    if is_json_object(vcs_info) and not urlsplit(str(direct_url["url"])).netloc:
         # Requirement URLs need a host, so pip gets a local Git repository as a
         # bare URL; the hooks extra adds no dependencies.
         return url
@@ -521,7 +522,7 @@ def install_hooks(installers: Sequence[HookInstaller]) -> None:
 
     workspace = Path.cwd()
     venv_dir = workspace / ".vauxhall-venv"
-    loaded = []
+    loaded: list[tuple[HookInstaller, Path, dict[str, Any]]] = []
     for installer in installers:
         settings_path = workspace / installer.settings_path
         try:

@@ -23,7 +23,7 @@ _IDENTITY_FIELD_LIMITS = {
     "state": 32,
     "env": 16,
 }
-_MAX_DETAIL_COUNT = 16
+MAX_DETAIL_COUNT = 16
 _MAX_DETAIL_KEY_LENGTH = 64
 _NUMERIC_DETAIL_FIELDS = frozenset({"tokens", "duration"})
 
@@ -37,7 +37,7 @@ def _is_valid_details(details: object) -> bool:
     Returns:
         Whether the details are a mapping of bounded keys to scalar values.
     """
-    if not isinstance(details, dict) or len(details) > _MAX_DETAIL_COUNT:
+    if not isinstance(details, dict) or len(details) > MAX_DETAIL_COUNT:
         return False
     for key, value in details.items():
         if not isinstance(key, str) or len(key) > _MAX_DETAIL_KEY_LENGTH:

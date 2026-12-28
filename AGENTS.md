@@ -96,6 +96,9 @@ sequenceDiagram
    characters becomes `<source>-sha256:<hex>`. Without a session ID the event
    is skipped. A workspace over 4,096 characters becomes
    `<24 chars>…<48 chars> [sha256:<16 hex>]` (`identity.publishable_workspace`).
+   When `VAUXHALL_TUNNEL_SESSION` holds a valid handle, `publish_telemetry` adds
+   it to every event as `tunnel_session` (`identity.terminal_handle`), except to
+   an event that already has 16 `details` entries.
    `publish_telemetry` cuts each `details` string over 4,096
    characters to fit, so the event isn't rejected; Gemini's `args`, which can
    hold file contents, is left out instead.
@@ -137,6 +140,11 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   `ui/js/`: `fleet.js` adds, updates, and removes cards, `card.js` renders
   one, `grid.js` filters, sorts, and summarizes them, and `history.js` draws
   the activity pane.
+  - Terminals (of these, the dashboard uses only `LinkTable` yet, to remove the
+    handle from events): `terminals.py` launches, lists,
+    and ends agent sessions on a worker thread; `terminal_sessions.py` holds its
+    diavlos calls; `terminal_child.py` is the child process that creates and
+    attaches to sessions; `terminal_links.py` links cards to them.
 - `vauxhall/hooks/`: The telemetry client, the Claude Code, Codex, and Gemini
   CLI hooks, and their installer. Each agent's `telemetry_hook.py` maps its
   events to handlers, most of them shared from `events.py`; `scratch.py`
@@ -444,6 +452,49 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   can call the bridge. Shutdown terminates a running install, killing it
   after `SHUTDOWN_CLOSE_SECONDS`; the next install recovers its venv.
   `hook_install` imports no Pyloid, so its tests run on Python 3.14.
+- **Terminals**: `terminals.Terminals` runs every request on one daemon
+  thread, because the diavlos registry lock and child processes can block; the
+  UI thread only queues work. After each request, and every 5 idle seconds, it
+  reads the registry without the lock and posts `terminals-found`, before the
+  request's `launch-done` or `end-done`. The registry is Vauxhall's own, not
+  that of `diavlos-cli`, so every session in it is a launched one. It is the
+  only store: a record's `user_data` holds the `agent` and the linked `card`.
+  Its name, `~/.config/vauxhall/terminals-<hash>.json`, depends on the
+  machine ID and `TMUX_TMPDIR` (`registry_path`), because a session launched from
+  another place would look ended from here. When idle, the worker releases
+  sessions that ended, ends those of killed creations, and retries ends that
+  failed. diavlos reports a session as
+  ended when the tmux socket can't be reached, or when the user renamed the tmux
+  session, which it finds by name, so the record then goes while the agent keeps
+  running. The fix belongs in diavlos. `terminals.py` imports
+  `terminal_sessions` and `terminal_child`, which need diavlos, only inside
+  functions, so the dashboard starts without it; `unavailable_reason` checks for
+  Linux, tmux, `pgrep` and `pkill`, and diavlos. diavlos itself refuses to create a session with tmux
+  older than 2.1.
+- **Terminal child**: `terminal_child` runs as its own process, because the
+  dashboard is a multithreaded Qt process. `child_environment` drops
+  `VAUXHALL_*`, which can hold the MQTT password, Pyloid's Qt variables,
+  `TMUX`, and `TMUX_PANE`: a new tmux server keeps its creator's environment.
+  `create` types `env VAUXHALL_TUNNEL_SESSION=<handle> sh -c 'exec <program>' &&
+  exit` into the user's shell, so a failed start stays readable. A space before
+  it is for a startup file that asks for one key, which would take the `e`. A
+  creation that takes over 60 seconds gets one SIGINT, which rolls it back, and
+  SIGKILL only 20 seconds later, because a kill can leave a session behind.
+  Shutdown sends the SIGINT too, but no SIGKILL: the child finishes its cleanup
+  after the dashboard has exited, and ends itself with SIGALRM after
+  `CREATE_LIMIT_SECONDS`, so that a hung one doesn't keep the registry lock.
+- **Terminal links**: `LinkTable`, used only on the UI thread, links a terminal
+  to the first card that reports its handle and its agent. The link moves only
+  after that card's session ends with `clear` or `resume`, since an agent
+  started by the launched one inherits the handle. For 10 seconds the terminal
+  doesn't take that card back, because events can arrive late. A `/clear` that the
+  dashboard doesn't see leaves the terminal on the older card, as does a new
+  Codex conversation, because Codex reports no such reason. One that arrives
+  before the first registry reading is remembered, so `replace` doesn't restore
+  the old link. A session resumed in a second launched terminal stays linked to
+  the first while that one runs. Links are telemetry-based, so a publisher on the
+  broker can move a terminal to a card of its choice with a forged `clear` and a
+  new session ID. `observe` also removes `tunnel_session` from every event.
 - **Single instance**: `main()` (`vauxhall.dashboard.main`) holds a `QLockFile` on
   `~/.config/vauxhall/dashboard.lock` (`INSTANCE_LOCK_FILE`) before creating
   `Pyloid`, because two dashboards would overwrite each other's view and card
@@ -635,7 +686,7 @@ All contributors, including AI agents, must:
      constraints, and rationale.
    - Use Google-style Python docstrings with a concise summary, an `Args:`
      section for parameters (except `self`/`cls`), and a `Returns:` section
-     when applicable.
+     when applicable. In `tests/`, the summary is enough.
 2. **Testing**: All tests must pass before committing.
    - Run `.venv/bin/pytest`. The packaging tests build real wheels, check
      metadata and bundled UI assets, install the wheel into clean environments,
@@ -653,6 +704,8 @@ All contributors, including AI agents, must:
      around every test in the suite. Set up and clean up inside each test,
      with `t.after`; `tests/dashboard/ui/hook_scope.test.js` enforces this.
    - Add unit tests for every new feature and bug fix.
+   - On Linux, CI fails if a test in the default suite is skipped. If one needs a
+     program, install it in the `test` job of `test.yml`.
    - Avoid monkeypatching where possible. Prefer dependency injection and
      explicit fakes. Use monkeypatching when these alternatives are impractical.
 3. **Coverage**: Both suites have a floor that CI enforces, so a change that

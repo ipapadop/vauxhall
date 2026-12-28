@@ -574,6 +574,31 @@ wheels = [
 ]
 
 [[package]]
+name = "diavlos"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "docker" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/97/f6/000d0644e9838fb0310e154e638fd3cfd551f234a7f3b27d11ab510c006a/diavlos-0.1.0.tar.gz", hash = "sha256:ef4211ed1007524eba229a56b498565cf3f2ba43ead8e1910c16d4877bb20388", size = 168375, upload-time = "2026-12-27T02:52:02.504Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2e/f6/f4ffd9abe4bc83930e72c9c77365c2dd1d2f92f26e1d3229e8387418bea0/diavlos-0.1.0-py3-none-any.whl", hash = "sha256:8f3f94c506e9b0ceb032fe4cafd6929384c1fac4b0854a5317fe9b28d7cbf5f2", size = 201173, upload-time = "2026-12-27T02:52:00.818Z" },
+]
+
+[[package]]
+name = "docker"
+version = "7.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "requests" },
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/88/7f/731ff914b0255d3d065f45fd4e626d4b8c95dbcbaada049f337a6ac16410/docker-7.2.0.tar.gz", hash = "sha256:cebb93773d334f778e023a7ee352a8d6e13ab1bd3b863a4d4a59dec897df43ac", size = 118731, upload-time = "2026-07-09T14:53:46.39Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/75/23/529140fe1aab80fc6992f93a706deec709140a6397439139a054e1515c45/docker-7.2.0-py3-none-any.whl", hash = "sha256:a3f45fdeb9165e2d25d9a1d02ddf3bc70fb572cf5ebbf9b58558c22caf29b71f", size = 148775, upload-time = "2026-07-09T14:53:45.224Z" },
+]
+
+[[package]]
 name = "docutils"
 version = "0.23.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1519,6 +1544,7 @@ dependencies = [
 [package.optional-dependencies]
 dashboard = [
     { name = "aiohttp", marker = "python_full_version < '3.14'" },
+    { name = "diavlos", marker = "python_full_version < '3.14' and sys_platform == 'linux'" },
     { name = "pyloid", marker = "python_full_version < '3.14'" },
 ]
 
@@ -1556,6 +1582,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", marker = "python_full_version < '3.14' and extra == 'dashboard'", specifier = ">=3.9" },
+    { name = "diavlos", marker = "python_full_version < '3.14' and sys_platform == 'linux' and extra == 'dashboard'", specifier = ">=0.1.0,<0.2" },
     { name = "paho-mqtt", specifier = ">=2.0.0" },
     { name = "pyloid", marker = "python_full_version < '3.14' and extra == 'dashboard'", specifier = ">=0.27.2" },
 ]

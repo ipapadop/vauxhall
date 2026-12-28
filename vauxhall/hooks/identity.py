@@ -5,6 +5,7 @@
 
 import hashlib
 import os
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -15,6 +16,8 @@ from vauxhall.core.telemetry import MAX_SESSION_ID_LENGTH, MAX_WORKSPACE_LENGTH
 _WORKSPACE_HEAD_LENGTH = 24
 _WORKSPACE_TAIL_LENGTH = 48
 _WORKSPACE_DIGEST_LENGTH = 16
+
+_TERMINAL_HANDLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")
 
 
 def _non_empty_string(value: object) -> str | None:
@@ -114,3 +117,21 @@ def resolve_session_id(
     if configured_id is not None:
         return _publishable("environment", configured_id)
     return None
+
+
+def terminal_handle(environment: Mapping[str, str] | None = None) -> str | None:
+    """Return the handle of the terminal session the hook runs in.
+
+    The dashboard sets ``VAUXHALL_TUNNEL_SESSION`` for the agents it launches,
+    and hooks inherit it.
+
+    Args:
+        environment: Environment to read the variable from, defaulting to the
+            process environment.
+
+    Returns:
+        The handle, or ``None`` when the variable is unset or malformed.
+    """
+    source = os.environ if environment is None else environment
+    handle = source.get("VAUXHALL_TUNNEL_SESSION", "")
+    return handle if _TERMINAL_HANDLE.fullmatch(handle) else None

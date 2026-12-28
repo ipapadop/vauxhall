@@ -34,6 +34,7 @@ from vauxhall.dashboard.settings_editor import (
     error_field,
     hook_changes_for,
 )
+from vauxhall.dashboard.terminal_links import LinkTable
 from vauxhall.dashboard.ui_state import (
     load_ui_state,
     update_ui_state,
@@ -141,6 +142,8 @@ class DashboardApp:
             on_copy=self._copy,
             hook_install=self.install_runner,
         )
+        # Used by the UI thread alone.
+        self.links = LinkTable()
         self.pending_updates: deque[dict[str, Any]] = deque(
             maxlen=settings.dashboard.pending_update_limit
         )
@@ -179,6 +182,10 @@ class DashboardApp:
             if generation != self._subscriber_generation:
                 return
             self.last_status = data = message
+        if name == "agent-update" and isinstance(data, dict):
+            # Removes the terminal's handle, which the page must not take for a
+            # detail of the event.
+            data, _ = self.links.observe(data)
         # Before readiness, and after the window closes, only telemetry is
         # kept; the frontend gets the last status when it becomes ready.
         if not self.ipc.is_ready:

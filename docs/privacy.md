@@ -64,6 +64,7 @@ SHA-256 hash of the full path.
 | `error` | Fixed text: `Tool reported an error` or `API error: <error type>` | Fixed text, or `Bash failed (exit code <n>)` | Fixed text: `Tool reported an error` |
 | `duration` | Tool duration in seconds | Tool duration in seconds | Tool duration in seconds |
 | `tokens` | Not sent | Not sent | Token count reported by the model |
+| `tunnel_session` | The handle in `VAUXHALL_TUNNEL_SESSION`, only when that is set | Same | Same |
 | `end_reason` | Documented `SessionEnd` reason: `clear`, `resume`, `logout`, or `prompt_input_exit` | Not sent | Documented `SessionEnd` reason: `exit`, `clear`, `logout`, or `prompt_input_exit` |
 
 > [!WARNING]
@@ -76,7 +77,9 @@ SHA-256 hash of the full path.
 > from `.gemini/settings.json`.
 
 Never published by any integration: tool output (`tool_response`), error
-details and messages from the agent, transcripts, and environment variables.
+details and messages from the agent, transcripts, and environment variables,
+except the terminal session handle in `VAUXHALL_TUNNEL_SESSION`, which every
+integration publishes as `tunnel_session` when it is set.
 File contents are published only through Gemini `args` and through command
 text that holds them, such as a heredoc that writes a file (its first 4,096
 characters when longer).

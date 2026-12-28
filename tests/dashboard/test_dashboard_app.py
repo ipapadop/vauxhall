@@ -656,3 +656,18 @@ def test_shutdown_stops_a_running_install(tmp_path: Path) -> None:
     release.set()
 
     assert process.calls[0] == "terminate"
+
+
+def test_the_terminal_handle_is_not_sent_to_the_page() -> None:
+    """The page would take it for a detail, and miss a repeated final message."""
+    dashboard = DashboardApp(MagicMock(), queue_to_ui=run_now)
+    dashboard.window = MagicMock()
+    dashboard.ipc.is_ready = True
+
+    details = {"message": "Done"}
+    dashboard.on_telemetry(
+        valid_event(details={**details, "tunnel_session": "02c98030-8f8c"})
+    )
+
+    [sent] = dashboard.window.invoke.call_args_list
+    assert sent.args == ("agent-update", valid_event(details=details))

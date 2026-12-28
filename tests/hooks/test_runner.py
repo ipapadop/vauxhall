@@ -140,6 +140,58 @@ def test_publish_telemetry_shortens_a_workspace_too_long_to_publish() -> None:
     format_message(publisher.batches[0][0])
 
 
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [
+        ({"VAUXHALL_TUNNEL_SESSION": "02c98030-8f8c"}, "02c98030-8f8c"),
+        ({}, None),
+    ],
+)
+def test_publish_telemetry_adds_the_terminal_handle_to_every_event(
+    environment: dict[str, str], expected: str | None
+) -> None:
+    """Every event of a batch names the terminal session, if there is one."""
+    publisher = RecordingPublisher()
+
+    runner.publish_telemetry(
+        {"hook_event_name": "Stop", "session_id": "one", "cwd": "/workspace"},
+        "Codex",
+        {"Stop": lambda _: ("Idle", {"status": "done"})},
+        publish=publisher,
+        messages=["first", "second"],
+        environment=environment,
+    )
+
+    [batch] = publisher.batches
+    assert len(batch) == 3
+    assert [payload["details"].get("tunnel_session") for payload in batch] == [
+        expected
+    ] * 3
+    assert all(("tunnel_session" in p["details"]) == bool(expected) for p in batch)
+
+
+@pytest.mark.parametrize(("count", "added"), [(15, True), (16, False)])
+def test_publish_telemetry_omits_the_handle_from_full_details(
+    count: int,
+    added: bool,  # noqa: FBT001
+) -> None:
+    """The handle never pushes details over the schema's entry limit."""
+    publisher = RecordingPublisher()
+    details = {f"key{index}": index for index in range(count)}
+
+    runner.publish_telemetry(
+        {"hook_event_name": "Stop", "session_id": "one", "cwd": "/workspace"},
+        "Codex",
+        {"Stop": lambda _: ("Idle", details)},
+        publish=publisher,
+        environment={"VAUXHALL_TUNNEL_SESSION": "02c98030-8f8c"},
+    )
+
+    [[payload]] = publisher.batches
+    assert ("tunnel_session" in payload["details"]) is added
+    format_message(payload)
+
+
 def _deleted_directory() -> Path:
     """Stand in for ``Path.cwd`` in a deleted directory.
 

@@ -11,9 +11,13 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
-from pyloid.ipc import Bridge, PyloidIPC
+from pyloid.ipc import (
+    Bridge,  # pyright: ignore[reportUnknownVariableType]
+    PyloidIPC,
+)
 
 from vauxhall.core.config import ConfigurationError
+from vauxhall.core.json_types import is_json_array, is_json_object
 from vauxhall.core.logging import get_logger
 from vauxhall.dashboard.card_state import load_saved_cards, save_cards
 from vauxhall.dashboard.config import dashboard_settings as settings
@@ -37,8 +41,8 @@ def _is_section_map(value: object) -> bool:
     Returns:
         Whether the value has the shape the settings bridge expects.
     """
-    return isinstance(value, dict) and all(
-        isinstance(values, dict) for values in value.values()
+    return is_json_object(value) and all(
+        is_json_object(values) for values in value.values()
     )
 
 
@@ -55,7 +59,7 @@ def _json_object(payload: str) -> dict[str, Any] | None:
         value = json.loads(payload)
     except json.JSONDecodeError:
         return None
-    return value if isinstance(value, dict) else None
+    return value if is_json_object(value) else None
 
 
 def _json_array(payload: str) -> list[Any] | None:
@@ -71,7 +75,7 @@ def _json_array(payload: str) -> list[Any] | None:
         value = json.loads(payload)
     except json.JSONDecodeError:
         return None
-    return value if isinstance(value, list) else None
+    return value if is_json_array(value) else None
 
 
 def _install_directory(value: object) -> Path | str:
@@ -450,7 +454,7 @@ class DashboardIPC(PyloidIPC):
             return json.dumps({"ok": False, "error": directory})
         agents = request.get("agents")
         if (
-            not isinstance(agents, list)
+            not is_json_array(agents)
             or not agents
             or not all(isinstance(a, str) and a in INSTALLERS for a in agents)
         ):

@@ -193,7 +193,7 @@ anywhere a supported Python does. The dashboard's reach is narrower because
 platforms above, and supports Python up to 3.13; on 3.14 the `dashboard`
 extra installs nothing. CI runs the full test suite on Python 3.11 to 3.13 on
 Linux and on Python 3.13 on macOS and Windows, the suite without the
-dashboard tests that need Pyloid on Python 3.14 on Linux, and starts the
+dashboard tests that need Pyloid on Python 3.14 on all three, and starts the
 packaged dashboard on all three.
 
 | Agent | Integration | Settings file written | Needs |

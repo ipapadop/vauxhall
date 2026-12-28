@@ -41,10 +41,10 @@ jobs:
         run: npm run test:coverage
 
   test:
-    # Every supported Python on Linux, and the newest one the dashboard
-    # supports on the other two desktop operating systems. On 3.14, which only
-    # the hooks support, tests/dashboard/conftest.py skips the dashboard tests
-    # that need Pyloid.
+    # Every supported Python on Linux, and on the other two desktop operating
+    # systems the newest one that the dashboard supports and the newest one that
+    # the hooks support. On 3.14, which only the hooks support,
+    # tests/dashboard/conftest.py skips the dashboard tests that need Pyloid.
     name: test (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -62,8 +62,12 @@ jobs:
             python-version: '3.14'
           - os: macos-latest
             python-version: '3.13'
+          - os: macos-latest
+            python-version: '3.14'
           - os: windows-latest
             python-version: '3.13'
+          - os: windows-latest
+            python-version: '3.14'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

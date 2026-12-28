@@ -76,6 +76,9 @@ The first release, planned as 0.1.0. It is alpha software; see
   documented reason as `end_reason`. A producer's `session_id` must now be
   unique among an agent's concurrent sessions in every workspace, not only
   in one.
+- When the directory picker of **Install Hooks…** fails, its error shows
+  beside the connection status for 30 seconds. Before, the error replaced the
+  connection status, and the next connection change removed it.
 - Copying a workspace path works on Linux without `wl-clipboard`, `xclip`,
   or `xsel` installed. The dashboard now uses Qt's clipboard and no longer
   depends on pyperclip.

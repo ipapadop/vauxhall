@@ -161,6 +161,11 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   sort, and the two checkboxes, with **Clear Stale** and the red-outlined
   **Clear Dashboard** pushed to its end. Both rows wrap on narrow windows.
   `accessibility.test.js` pins the grouping and order.
+- **Status line**: The line under the title shows the connection status, then
+  any notice, such as a directory picker's error. `status.js` owns it, so use its
+  `notify`, not the element. A notice goes after 30 seconds. An open dialog hides
+  the line from screen readers, so a notice made meanwhile stays, and is announced
+  again once no dialog is open.
 - **Cards**: A card is identified by `agent` and `session_id` (`state.agentKey`),
   so separate sessions get separate cards. `workspace` is the agent's current
   directory, which can change during a session, so it is not part of the

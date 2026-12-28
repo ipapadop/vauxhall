@@ -37,3 +37,9 @@ export function closeDialog(dialog) {
         dialog.dispatchEvent(new DialogEvent('close'));
     }
 }
+
+/**
+ * Returns whether any of the page's dialogs is open.
+ * @returns {boolean} Whether one is open.
+ */
+export const isAnyDialogOpen = () => document.querySelector('dialog[open]') !== null;

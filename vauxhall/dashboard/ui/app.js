@@ -18,6 +18,7 @@ import { createFleet } from './js/fleet.js';
 import { initInstall } from './js/install.js';
 import { initIPC } from './js/ipc.js';
 import { initSettings } from './js/settings.js';
+import { createStatusLine } from './js/status.js';
 import { cacheTheme, cachedTheme, createDebounce, createPreferenceSaver, isTheme, restorePreferences } from './js/preferences.js';
 
 /**
@@ -25,11 +26,11 @@ import { cacheTheme, cachedTheme, createDebounce, createPreferenceSaver, isTheme
  */
 async function init() {
     console.log("Vauxhall Dashboard Initialized");
-    const status = document.getElementById('js-status');
     const grid = document.getElementById('agent-grid');
 
     if (!grid) return;
 
+    const statusLine = createStatusLine(document.getElementById('js-status'));
     const logoLink = document.getElementById('logo-link');
     const searchInput = document.getElementById('search-input');
     const sortSelect = document.getElementById('sort-select');
@@ -222,7 +223,7 @@ async function init() {
         });
 
         initSettings(window.ipc?.DashboardIPC);
-        const install = initInstall(window.ipc?.DashboardIPC);
+        const install = initInstall(window.ipc?.DashboardIPC, { notify: statusLine.notify });
 
         if (window.ipc?.DashboardIPC) {
             try {
@@ -281,7 +282,7 @@ async function init() {
                 scheduleCardSave();
             },
             onStatusUpdate: (msg) => {
-                if (status) status.innerText = msg;
+                statusLine.setConnection(msg);
             },
             onSettingsChanged: (changed) => {
                 staleThresholdMs = changed.stale_threshold * 1000;
@@ -296,11 +297,11 @@ async function init() {
             onInstallOutput: install?.onOutput,
             onInstallDone: install?.onDone,
             onReady: () => {
-                if (status) status.innerText = "Connected to Agent Fleet";
+                statusLine.setConnection("Connected to Agent Fleet");
             },
             onError: (err) => {
                 console.error("IPC Error:", err);
-                if (status) status.innerText = err;
+                statusLine.setConnection(err);
             }
         });
 

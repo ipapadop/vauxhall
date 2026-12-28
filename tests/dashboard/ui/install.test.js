@@ -8,8 +8,9 @@ import { Event as DOMEvent, parseHTML } from 'linkedom';
 
 import { agentStatus, defaultChecked, initInstall } from '../../../vauxhall/dashboard/ui/js/install.js';
 
+import { bootDashboard } from './helpers.js';
+
 const INSTALL_DIALOG = `
-    <p id="js-status"></p>
     <button id="install-hooks-btn" aria-haspopup="dialog">Install Hooks…</button>
     <dialog id="install-dialog" aria-labelledby="install-title">
         <h2 id="install-title">Install Hooks</h2>
@@ -74,10 +75,11 @@ async function openWith(t, replies) {
         detect_agents: { ok: true, agents: DETECTED },
         ...replies,
     });
-    const handlers = initInstall(ipc);
+    const notices = [];
+    const handlers = initInstall(ipc, { notify: (text) => notices.push(text) });
     document.getElementById('install-hooks-btn').dispatchEvent(new Event('click'));
     await flush();
-    return { document, ipc, handlers, $: (id) => document.getElementById(id) };
+    return { document, ipc, handlers, notices, $: (id) => document.getElementById(id) };
 }
 
 function checkbox(document, key) {
@@ -106,9 +108,9 @@ test('agentStatus names each agent state', () => {
 
 test('initInstall does nothing without the bridge or its markup', (t) => {
     setup(t);
-    assert.equal(initInstall(undefined), null);
+    assert.equal(initInstall(undefined, {}), null);
     document.getElementById('install-dialog').remove();
-    assert.equal(initInstall(fakeIpc({})), null);
+    assert.equal(initInstall(fakeIpc({}), {}), null);
 });
 
 test('toolbar click opens the dialog with the agent list', async (t) => {
@@ -122,17 +124,32 @@ test('toolbar click opens the dialog with the agent list', async (t) => {
 });
 
 test('cancelled picker leaves the dialog closed', async (t) => {
-    const { $ } = await openWith(t, { select_install_directory: { ok: false } });
+    const { $, notices } = await openWith(t, { select_install_directory: { ok: false } });
 
     assert.equal($('install-dialog').hasAttribute('open'), false);
-    assert.equal($('js-status').textContent, '');
+    assert.deepEqual(notices, []);
 });
 
-test('a picker error is shown in the status line', async (t) => {
-    const { $ } = await openWith(t, { select_install_directory: { ok: false, error: 'Could not choose a directory' } });
+test('a picker error is reported in the status line', async (t) => {
+    const { $, notices } = await openWith(t, { select_install_directory: { ok: false, error: 'Could not choose a directory' } });
 
     assert.equal($('install-dialog').hasAttribute('open'), false);
-    assert.equal($('js-status').textContent, 'Could not choose a directory');
+    assert.deepEqual(notices, ['Could not choose a directory']);
+});
+
+test('a picker error outlasts a connection change', async (t) => {
+    const { document, listeners } = await bootDashboard(t, {
+        select_install_directory: async () => JSON.stringify({ ok: false, error: 'No picker' }),
+    });
+    await flush();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    document.getElementById('install-hooks-btn').click();
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(100);
+    assert.equal(document.getElementById('js-status').innerText, 'Connected to Agent Fleet · No picker');
+
+    listeners['status-update']('Disconnected');
+    assert.equal(document.getElementById('js-status').innerText, 'Disconnected · No picker');
 });
 
 test('Install is disabled until an agent is ticked', async (t) => {
@@ -260,6 +277,16 @@ test('choose another directory clears the log and rebuilds the list', async (t) 
     assert.equal($('install-log').textContent, '');
     assert.equal($('install-outcome').textContent, '');
     assert.deepEqual(['claude', 'codex', 'gemini'].map(key => checkbox(document, key).checked), [false, false, true]);
+});
+
+test('an error while choosing another directory is shown in the dialog', async (t) => {
+    const { ipc, notices, $ } = await openWith(t, {});
+    ipc.select_install_directory = async () => JSON.stringify({ ok: false, error: 'No picker' });
+    $('install-another').dispatchEvent(new Event('click'));
+    await flush();
+
+    assert.equal($('install-error').textContent, 'No picker');
+    assert.deepEqual(notices, []);
 });
 
 test('cancelling another directory keeps the current one', async (t) => {

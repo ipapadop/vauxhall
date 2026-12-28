@@ -12,6 +12,8 @@ from pathlib import Path
 
 from aiohttp import web
 
+from vauxhall.dashboard.terminal_socket import TerminalSocket
+
 logger = logging.getLogger(__name__)
 
 CONTENT_SECURITY_POLICY = (
@@ -68,12 +70,15 @@ def _bind(port: int) -> socket.socket:
 class UIServer:
     """Serves a directory's UI files over HTTP from a daemon thread."""
 
-    def __init__(self, directory: Path, port: int) -> None:
+    def __init__(
+        self, directory: Path, port: int, terminal: TerminalSocket | None = None
+    ) -> None:
         """Bind the port and start serving.
 
         Args:
             directory: The directory holding ``index.html`` and its assets.
             port: The port, or 0 for one the system picks.
+            terminal: Serves agent terminals at ``/terminal``, if given.
 
         Raises:
             OSError: The port can't be bound.
@@ -83,6 +88,8 @@ class UIServer:
         self.url = f"http://127.0.0.1:{sock.getsockname()[1]}/index.html"
 
         app = web.Application()
+        if terminal is not None:
+            _add_terminal(app, terminal)
         app.router.add_get("/{path:.*}", self._handle)
         app.on_response_prepare.append(_add_policy)
         self._runner = web.AppRunner(app, access_log=None)
@@ -173,3 +180,23 @@ async def _add_policy(_request: web.Request, response: web.StreamResponse) -> No
     """
     response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
     response.headers["Cache-Control"] = "no-cache"
+
+
+def _add_terminal(app: web.Application, terminal: TerminalSocket) -> None:
+    """Serve agent terminals, and hang them up when the server stops.
+
+    Args:
+        app: The application, before its catch-all route is added.
+        terminal: The terminals.
+    """
+
+    async def close_terminals(_app: web.Application) -> None:
+        """Close every terminal, which the server would otherwise wait for.
+
+        Args:
+            _app: The application that stops.
+        """
+        await terminal.close_all()
+
+    app.router.add_get("/terminal", terminal.handle)
+    app.on_shutdown.append(close_terminals)

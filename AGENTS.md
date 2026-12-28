@@ -516,6 +516,16 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   Pyloid injects its bridge with `runJavaScript`, which the policy doesn't
   govern. Navigation away from the page isn't blocked: that needs
   `QWebEnginePage.acceptNavigationRequest`, which Pyloid doesn't expose.
+- **Terminal socket**: `vauxhall.dashboard.terminal_socket.TerminalSocket`
+  serves `/terminal` when `UIServer` is given one, which `main()` doesn't do
+  yet, and relays a pseudo-terminal. It refuses a request whose `Host` or
+  `Origin` isn't the bound address. The page's first message carries a token from
+  `issue`: random, for one handle, used once, and valid for 10 seconds. A
+  terminal has one attachment; a new one replaces it. The backend, not the page,
+  enforces view-only: `set_control` names the attachment by its token, so a late
+  grant can't reach a newer one. Each read of output waits for the last send.
+  Detaching sends SIGHUP to the attach process group, then SIGKILL. Terminal bytes
+  and tokens are never logged.
 - **Opening links**: `DashboardIPC.open_url` opens only `http` and `https`
   URLs with a host and no whitespace or control characters, which `urlsplit`
   drops before checking, through its `open_browser` attribute (`webbrowser.open`;

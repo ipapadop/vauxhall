@@ -45,6 +45,8 @@ jobs:
     # systems the newest one that the dashboard supports and the newest one that
     # the hooks support. On 3.14, which only the hooks support,
     # tests/dashboard/conftest.py skips the dashboard tests that need Pyloid.
+    # macOS runs on Intel, because GitHub cancels many jobs for Apple silicon,
+    # which has too few runners (actions/runner-images#15291).
     name: test (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -60,9 +62,9 @@ jobs:
             python-version: '3.13'
           - os: ubuntu-latest
             python-version: '3.14'
-          - os: macos-latest
+          - os: macos-26-intel
             python-version: '3.13'
-          - os: macos-latest
+          - os: macos-26-intel
             python-version: '3.14'
           - os: windows-latest
             python-version: '3.13'
@@ -208,8 +210,8 @@ jobs:
       fail-fast: false
       matrix:
         # Pinned rather than ubuntu-latest because the Qt library names below
-        # are release-specific.
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        # are release-specific. Intel macOS for the reason given at the test job.
+        os: [ubuntu-24.04, macos-26-intel, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

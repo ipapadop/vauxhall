@@ -891,7 +891,8 @@ process implements.
       build environment, with timestamps taken from the tagged commit;
    4. runs `twine check --strict`, installs the wheel into a clean
       environment, and runs `vauxhall-hook-install --help` from it;
-   5. creates a draft GitHub release with the wheel, the sdist, and a
+   5. signs an attestation of where and how the files were built;
+   6. creates a draft GitHub release with the wheel, the sdist, and a
       `SHA256SUMS` file, using the changelog entry as its notes, and then
       publishes it.
 
@@ -903,7 +904,8 @@ process implements.
    admin can), fix the problem, and tag again.
 
 To check a download, run `sha256sum -c SHA256SUMS` in the directory that holds
-the release files.
+the release files. To check that this repository's workflow built a file, run
+`gh attestation verify <file> --repo ipapadop/vauxhall`.
 
 ### Repository settings
 

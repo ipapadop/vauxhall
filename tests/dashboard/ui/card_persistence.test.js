@@ -135,6 +135,22 @@ test('a telemetry event schedules a debounced card save with identity only, neve
     assert.equal(JSON.stringify(payloads[0]).includes('secret'), false);
 });
 
+test('a dashboard leaves no save behind for the next test', async (t) => {
+    const payloads = [];
+    await t.test('a test that ends before its save is due', async (ending) => {
+        const { listeners } = await bootDashboard(ending, {
+            save_cards: async (payload) => payloads.push(payload),
+        });
+        listeners['agent-update']({
+            schema_version: 1, agent: 'Codex', workspace: '/w', session_id: 'one', state: 'Acting', details: {},
+        });
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    assert.equal(payloads.length, 0);
+});
+
 test('clicking Clear while saved cards are still loading is not undone once they arrive', async (t) => {
     let resolveSavedCards;
     const { document } = await bootDashboard(t, {

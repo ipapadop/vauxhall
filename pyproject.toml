@@ -65,13 +65,16 @@ dev = [
     "vauxhall[dashboard]",
 ]
 lint = [
+    "codespell==2.4.3",
     "pyright[nodejs]==1.1.414",
     "ruff==0.17.6",
+    "zizmor==1.33.1",
 ]
 test = [
     "build>=1.2.2",
     "pytest>=9.0.1",
     "pytest-cov>=7.0.0",
+    "pytest-timeout>=2.3.1",
     "setuptools>=77.0.0",
     "trustme>=1.2.0",
     "twine>=6.2.0",
@@ -131,6 +134,9 @@ quote-style = "double"
 [tool.pyright]
 include = ["vauxhall", "scripts"]
 pythonVersion = "3.11"
+typeCheckingMode = "strict"
+# Pyloid ships no types.
+reportMissingTypeStubs = "none"
 venvPath = "."
 venv = ".venv"
 # paho-mqtt re-exports CallbackAPIVersion, ReasonCode, and Properties from
@@ -144,9 +150,21 @@ testpaths = ["tests"]
 # need QtWebEngine's system libraries, so they run in their own CI job rather
 # than on every suite run.
 addopts = ["-m", "not packaged"]
+strict = true
+# In seconds for each test, so that a hang names the test instead of using up
+# the CI job.
+timeout = 120
+filterwarnings = [
+    "error",
+    # Pyloid sets deprecated Qt attributes when it is imported.
+    "ignore:Enum value 'Qt.*' is marked as deprecated:DeprecationWarning",
+]
 markers = [
     "packaged: starts the dashboard from the built wheel, or shows its page in QtWebEngine",
 ]
+
+[tool.codespell]
+skip = "uv.lock,package-lock.json,node_modules,.git,.venv,.ruff_cache,.pytest_cache,.superpowers,build,dist,*.egg-info,*/ui/vendor/*"
 
 [tool.coverage.run]
 source = ["vauxhall"]

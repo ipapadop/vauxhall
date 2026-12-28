@@ -3,8 +3,8 @@ name: CI
 on:
   push:
     branches: [ main ]
+  # Also for a pull request that is based on another one.
   pull_request:
-    branches: [ main ]
   # The release workflow runs the same checks before it publishes anything.
   workflow_call:
 
@@ -99,6 +99,30 @@ jobs:
           sudo apt-get install -y libegl1 tmux
       - name: Check Python coverage
         run: uv run --locked pytest --cov
+
+  lowest-dependencies:
+    # The lower bounds in pyproject.toml are a promise that the lock file, which
+    # holds newer versions, doesn't test.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.11'
+      - name: Install OS dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 tmux
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Install the lowest version of each direct dependency
+        run: uv pip install --upgrade --resolution lowest-direct '.[dashboard]'
+      - name: Test with pytest
+        run: uv run --no-sync pytest
 
   package:
     runs-on: ubuntu-latest
@@ -204,3 +228,29 @@ jobs:
             libxtst6
       - name: Start the packaged dashboard
         run: uv run --locked pytest -m packaged
+
+  ci-passed:
+    # The one check of this workflow for the rule on main to require, so that the
+    # matrix can change without editing the rule. List every other job here.
+    if: always()
+    needs:
+      - frontend
+      - test
+      - coverage
+      - lowest-dependencies
+      - package
+      - sdist
+      - packaged-dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # A skipped required check counts as passed, so this job always runs and
+      # fails unless every job succeeded.
+      - name: Check that every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [[ "$result" == success ]] || exit 1
+          done

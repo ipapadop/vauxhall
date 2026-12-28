@@ -329,7 +329,7 @@ const SECOND = { handle: 'h2', agent: 'gemini', name: 'Gemini', workspace: '/oth
  * @returns {object} The page helpers, the handlers, the listed handles, the
  *     controls to focus again, and the notices.
  */
-function openEnd(t, replies = {}) {
+function openEndDialog(t, replies = {}) {
     const page = setup(t, { end_agent: { ok: true }, ...replies });
     const restored = [];
     const notices = [];
@@ -347,7 +347,7 @@ const failed = (handle, error = 'The registry is locked') => ({ ok: false, handl
 const ended = (handle) => ({ ok: true, handle, error: null });
 
 test('End agent… asks first', async (t) => {
-    const { called, click, isOpen, restored, $ } = openEnd(t);
+    const { called, click, isOpen, restored, $ } = openEndDialog(t);
 
     assert.ok(isOpen('end-dialog'));
     assert.equal($('end-message').textContent, 'End Codex, launched in /w/<b>x</b> (terminal h1)? This stops the agent and closes its terminal.');
@@ -359,7 +359,7 @@ test('End agent… asks first', async (t) => {
 });
 
 test('End agent ends it once, and closes on its own end-done', async (t) => {
-    const { end, listed, called, click, isOpen, restored, $ } = openEnd(t);
+    const { end, listed, called, click, isOpen, restored, $ } = openEndDialog(t);
 
     await click('end-run');
     await click('end-run');
@@ -383,7 +383,7 @@ test('End agent ends it once, and closes on its own end-done', async (t) => {
 test('a failed end shows its error and can be tried again', async (t) => {
     const errors = t.mock.method(console, 'error', () => {});
     const replies = [{ ok: true }, { ok: false, error: 'No such terminal' }];
-    const { end, click, isOpen, $ } = openEnd(t, {
+    const { end, click, isOpen, $ } = openEndDialog(t, {
         end_agent: () => {
             if (!replies.length) throw new Error('bridge gone');
             return replies.shift();
@@ -408,7 +408,7 @@ test('a failed end shows its error and can be tried again', async (t) => {
 });
 
 test('an end goes on after its dialog closes, and a second one stays blocked', async (t) => {
-    const { end, called, click, isOpen, notices, $ } = openEnd(t);
+    const { end, called, click, isOpen, notices, $ } = openEndDialog(t);
     await click('end-run');
     await click('end-cancel');
     assert.equal(isOpen('end-dialog'), false);
@@ -428,7 +428,7 @@ test('an end goes on after its dialog closes, and a second one stays blocked', a
 });
 
 test('an end that fails after its dialog closed opens it again with the error', async (t) => {
-    const { end, click, isOpen, notices, restored, $ } = openEnd(t);
+    const { end, click, isOpen, notices, restored, $ } = openEndDialog(t);
     await click('end-run');
     await click('end-cancel');
 
@@ -445,7 +445,7 @@ test('an end that fails after its dialog closed opens it again with the error', 
 
 test('a refusal after the dialog closed opens it again too', async (t) => {
     let reply;
-    const { click, isOpen, $ } = openEnd(t, { end_agent: () => new Promise((resolve) => { reply = resolve; }) });
+    const { click, isOpen, $ } = openEndDialog(t, { end_agent: () => new Promise((resolve) => { reply = resolve; }) });
     await click('end-run');
     await click('end-cancel');
 
@@ -457,7 +457,7 @@ test('a refusal after the dialog closed opens it again too', async (t) => {
 });
 
 test('an end that fails while another dialog is open is reported in the status line', async (t) => {
-    const { end, click, isOpen, notices, $ } = openEnd(t);
+    const { end, click, isOpen, notices, $ } = openEndDialog(t);
     await click('end-run');
     await click('end-cancel');
     $('settings-dialog').setAttribute('open', '');
@@ -469,7 +469,7 @@ test('an end that fails while another dialog is open is reported in the status l
 });
 
 test('ends of two agents keep their outcomes apart', async (t) => {
-    const { end, called, click, isOpen, notices, $ } = openEnd(t);
+    const { end, called, click, isOpen, notices, $ } = openEndDialog(t);
     await click('end-run');
     await click('end-cancel');
     end.open(SECOND, 'other menu');
@@ -489,7 +489,7 @@ test('ends of two agents keep their outcomes apart', async (t) => {
 });
 
 test('a failed end of a terminal that has left the list is reported in the status line', async (t) => {
-    const { end, listed, click, isOpen, notices } = openEnd(t);
+    const { end, listed, click, isOpen, notices } = openEndDialog(t);
     await click('end-run');
     listed.delete('h1');
     end.onTerminalsChanged();
@@ -502,7 +502,7 @@ test('a failed end of a terminal that has left the list is reported in the statu
 });
 
 test('the question goes when the agent exits by itself', (t) => {
-    const { end, listed, isOpen } = openEnd(t);
+    const { end, listed, isOpen } = openEndDialog(t);
 
     end.onTerminalsChanged();
     assert.ok(isOpen('end-dialog'));

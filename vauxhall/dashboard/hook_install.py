@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Sequence
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -140,8 +141,9 @@ class HookInstallRunner:
         """
         returncode = None
         try:
-            for line in process.stdout:
-                self._post("install-output", {"line": line.rstrip("\r\n")})
+            with closing(process.stdout) as output:
+                for line in output:
+                    self._post("install-output", {"line": line.rstrip("\r\n")})
             returncode = process.wait()
         except Exception:
             logger.exception("Could not read the hook installer's output")

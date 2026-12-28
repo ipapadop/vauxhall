@@ -157,7 +157,21 @@ export async function bootDashboard(t, ipcOverrides = {}, { pyloidLate = false }
     globalThis.localStorage = { getItem: () => null, setItem: () => {} };
     const originalSetInterval = globalThis.setInterval;
     const originalAnimationFrame = globalThis.requestAnimationFrame;
+    // A timer that outlives its test, such as a delayed save, would act on the
+    // next test's window.
+    const originalSetTimeout = globalThis.setTimeout;
+    const timers = [];
+    const trackedSetTimeout = (...args) => {
+        const timer = originalSetTimeout(...args);
+        timers.push(timer);
+        return timer;
+    };
+    globalThis.setTimeout = trackedSetTimeout;
     t.after(() => {
+        // Mocked timers put back the function they replaced.
+        t.mock.timers.reset();
+        if (globalThis.setTimeout === trackedSetTimeout) globalThis.setTimeout = originalSetTimeout;
+        timers.forEach((timer) => clearTimeout(timer));
         globalThis.setInterval = originalSetInterval;
         globalThis.requestAnimationFrame = originalAnimationFrame;
         clearAgents();

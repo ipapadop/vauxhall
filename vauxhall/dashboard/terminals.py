@@ -416,7 +416,7 @@ def _import_diavlos() -> None:
     Attachments run on the UI server's event loop, where the import would hold
     up every other terminal.
     """
-    import vauxhall.dashboard.terminal_child  # noqa: F401, PLC0415
+    importlib.import_module("vauxhall.dashboard.terminal_child")
 
 
 def _line(error: Exception) -> str:
@@ -483,8 +483,11 @@ def _launched(handle: str, record: dict[str, Any] | None) -> Terminal | None:
             match launched.get("card"):
                 case [str(name), str(session_id)]:
                     card = (name, session_id)
+                case _:
+                    pass
             return Terminal(handle, INSTALLERS[agent].agent, workspace, card)
-    return None
+        case _:
+            return None
 
 
 def _is_here(launched: dict[str, Any]) -> bool:
@@ -518,7 +521,8 @@ def _refusal(record: dict[str, Any] | None) -> str:
                 "This session was launched on another machine or with another "
                 "TMUX_TMPDIR"
             )
-    return "Vauxhall didn't launch this session"
+        case _:
+            return "Vauxhall didn't launch this session"
 
 
 async def _read_terminals(registry: Path) -> tuple[list[Terminal], list[str]]:
@@ -536,7 +540,8 @@ async def _read_terminals(registry: Path) -> tuple[list[Terminal], list[str]]:
 
     sessions = RegistryFile(registry).read()
     diavlos = _diavlos(sessions)
-    terminals, releasable = [], []
+    terminals: list[Terminal] = []
+    releasable: list[str] = []
     for handle in sessions.list_sessions(include_incomplete=True):
         record = sessions.get_session(handle)
         terminal = _launched(handle, record)

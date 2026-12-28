@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Yiannis Papadopoulos <2738325+ipapadop@users.noreply.github.com>
+# SPDX-License-Identifier: MIT
+
+# Optional hooks that use the locked environment. CI also runs the tests.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --locked ruff check --force-exclude
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked ruff format --force-exclude
+        language: system
+        types: [python]
+      - id: pyright
+        name: pyright
+        entry: uv run --locked pyright
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: codespell
+        name: codespell
+        entry: uv run --locked codespell
+        language: system
+        pass_filenames: false

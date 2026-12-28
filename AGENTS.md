@@ -759,13 +759,14 @@ All contributors, including AI agents, must:
 1. **Code style**: Before committing Python changes, run `ruff format .`,
    `ruff check .`, and `pyright` with the Ruff and Pyright versions pinned in
    `pyproject.toml`'s `lint` group, and fix every error (`ruff check --fix .`
-   fixes many). Also run `codespell`, and `zizmor --offline .` after a change to
-   `.github/`. After a JavaScript change, run `npm run lint`. Pyright checks `vauxhall/` and `scripts/` in strict mode, not
+   fixes many). Pyright checks `vauxhall/` and `scripts/` in strict mode, not
    `tests/`, and CI fails on any error. Fix a type error rather than suppress
    it; where a suppression is unavoidable, use `# pyright: ignore[rule]` naming
    the rule.
    Every Python file must start with the project's SPDX copyright and license
    headers.
+   Also run `codespell`, and `zizmor --offline .` after a change to `.github/`.
+   After a JavaScript change, run `npm run lint`.
    - Keep comments, docstrings, and documentation succinct. Use precise
      language without filler words, repetition, or statements that merely
      restate the code. Preserve details needed to explain behavior,

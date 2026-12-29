@@ -790,14 +790,8 @@ test('the terminal answers no query and opens no link', async (t) => {
     const page = setup(t);
     await connect(page);
     const [terminal] = page.terminals;
-    const ids = (kind) => terminal.handlers.filter((entry) => entry.kind === kind).map((entry) => entry.id);
 
-    assert.deepEqual(ids('CSI'), [
-        { final: 'n' }, { prefix: '?', final: 'n' }, { final: 'c' }, { prefix: '>', final: 'c' }, { prefix: '=', final: 'c' },
-        { intermediates: '$', final: 'p' }, { prefix: '?', intermediates: '$', final: 'p' }, { final: 't' }, { prefix: '>', final: 'q' },
-    ]);
-    assert.deepEqual(ids('OSC'), [4, 10, 11, 12, 52]);
-    assert.deepEqual(ids('DCS'), [{ intermediates: '$', final: 'q' }]);
+    // test_terminal_page.py sends the queries to the real xterm.js.
     assert.ok(terminal.handlers.every(({ handler }) => handler() === true));
     assert.equal(terminal.options.linkHandler.activate(), undefined);
 });

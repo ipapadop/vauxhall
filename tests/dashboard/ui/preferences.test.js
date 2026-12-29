@@ -15,6 +15,8 @@ import {
     restorePreferences,
 } from '../../../vauxhall/dashboard/ui/js/preferences.js';
 
+import { PAGE } from './helpers.js';
+
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 /**
@@ -253,21 +255,7 @@ test('missing attention-first and notify toggles are tolerated', async () => {
 });
 
 function dashboardPage(t, ipc, storage = {}) {
-    const { document, window } = parseHTML(`
-        <html><body>
-            <button id="theme-toggle"></button>
-            <select id="sort-select">
-                <option value="name" selected>Name</option>
-                <option value="recent">Recent</option>
-            </select>
-            <div id="agent-grid"></div>
-            <dialog id="history-modal"></dialog>
-            <select id="modal-state-filter">
-                <option value="ALL" selected>All</option>
-                <option value="Error">Error</option>
-            </select>
-        </body></html>
-    `);
+    const { document, window } = parseHTML(PAGE);
     window.pyloid = { event: { listen() {} } };
     window.ipc = {
         DashboardIPC: {

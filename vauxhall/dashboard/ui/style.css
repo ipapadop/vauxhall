@@ -375,6 +375,22 @@ header {
     opacity: 1;
 }
 
+.terminal-btn {
+    appearance: none;
+    background: var(--badge-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-color);
+    cursor: pointer;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    font-size: 0.75em;
+    padding: 1px 5px;
+}
+
+.terminal-btn:hover {
+    border-color: var(--accent-color);
+}
+
 /* Modal Styles */
 .modal {
     display: none;

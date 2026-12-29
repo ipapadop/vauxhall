@@ -141,12 +141,13 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   `ui/js/`: `fleet.js` adds, updates, and removes cards, `card.js` renders
   one, `grid.js` filters, sorts, and summarizes them, and `history.js` draws
   the activity pane.
-  - Terminals (no card opens one yet): `terminals.py` launches, lists,
+  - Terminals (the page can't launch an agent yet): `terminals.py` launches, lists,
     and ends agent sessions on a worker thread; `terminal_sessions.py` holds its
     diavlos calls; `terminal_child.py` is the child process that creates and
     attaches to sessions; `terminal_links.py` links cards to them; and
-    `terminal_socket.py` relays one to the page, where `terminal.js` shows it in
-    the pane's **Terminal** tab with xterm.js, from `ui/vendor/`.
+    `terminal_socket.py` relays one to the page. There, `terminals.js` matches
+    terminals to cards, and `terminal.js` shows one in the pane's **Terminal** tab
+    with xterm.js, from `ui/vendor/`.
 - `vauxhall/hooks/`: The telemetry client, the Claude Code, Codex, and Gemini
   CLI hooks, and their installer. Each agent's `telemetry_hook.py` maps its
   events to handlers, most of them shared from `events.py`; `scratch.py`
@@ -261,6 +262,32 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   region, cleared first so a repeat is announced, and only while the pane
   still shows the card and workspace that were copied. Telemetry is never inserted into HTML markup or
   shell commands.
+- **Placeholder cards**: An agent can ask to trust its directory before any
+  hook runs. A launched terminal whose card isn't on the grid therefore gets a
+  card that says `No telemetry yet` and the start of its handle
+  (`card.createPlaceholder`). It opens the terminal, and its first telemetry
+  replaces it. The fleet total counts it, but it is never stale, evicted,
+  counted toward `max_active_agents`, or saved, and its menu lacks
+  **Hide until next event**, because no event would bring it back. Its key,
+  `terminal:<handle>`, isn't a JSON array like `state.agentKey`'s, so no
+  telemetry can write to it.
+- **Terminal tab**: A card linked to a launched terminal has a `>_` button,
+  and its pane has **Timeline** and **Terminal** tabs. Only a terminal on show
+  is attached: leaving the tab, closing the pane, or hiding the window
+  detaches, and never ends the agent. Above the controls, and as the
+  description of **Take control**, the tab names the agent, launch directory,
+  and first 8 characters of the handle from the backend's terminal entry
+  (`terminals.describeTerminal`), never from the card, whose telemetry anyone
+  on the broker can publish. Attaching resizes the agent's tmux
+  window to the tab, and later resizes follow. Each attachment starts
+  view-only: no key is sent, so Escape closes the pane. **Take control** sends
+  keys, including Escape and Tab, to the agent. **Release keyboard** or
+  Ctrl+Shift+F6 leaves the terminal, and **Release control** returns to
+  viewing. When the attachment ends, as with tmux's detach key, the tab says
+  `The terminal has closed` and offers **Reconnect**; once the terminal leaves
+  the list it says `The agent has exited`, until the user leaves the tab.
+  `/clear` keeps the tab open on the next session's card. xterm.js's screen
+  reader mode is off, so output isn't exposed to screen readers.
 - **Agent menu**: A card's ⋮ button opens a `<dialog>` with two actions.
   **Hide until next event** sets `display: none` on that card (tracked
   through `dataset.hidden`, not removed from `agents` state or the DOM); the

@@ -4,44 +4,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { parseHTML } from 'linkedom';
-
 import { addToDenylist } from '../../../vauxhall/dashboard/ui/js/denylist.js';
-import { createFleet } from '../../../vauxhall/dashboard/ui/js/fleet.js';
-import { agentKey, agents, clearAgents, isHidden, setHidden } from '../../../vauxhall/dashboard/ui/js/state.js';
+import { agentKey, agents, isHidden, setHidden } from '../../../vauxhall/dashboard/ui/js/state.js';
 
-/**
- * Returns a telemetry event for a session.
- * @param {string} session - The session ID.
- * @param {object} [overrides] - Fields replacing the defaults.
- * @returns {object} The event.
- */
-function event(session, overrides = {}) {
-    return { agent: 'Codex', workspace: '/home/user/project', session_id: session, state: 'Acting', details: { tool: 'Bash' }, ...overrides };
-}
-
-/**
- * Builds a page and a fleet over its grid, recording removals. The page is
- * built from each test, and the shared card state cleared after it.
- * @param {object} t - The test context.
- * @returns {{fleet: object, grid: HTMLElement, removed: string[][]}} The fleet,
- *   its grid, and each batch of keys passed to `onRemoved`.
- */
-function makeFleet(t) {
-    const { document, window } = parseHTML('<html><body><div id="agent-grid"></div></body></html>');
-    globalThis.document = document;
-    globalThis.window = window;
-    clearAgents();
-    t.after(clearAgents);
-    const grid = document.getElementById('agent-grid');
-    const removed = [];
-    const fleet = createFleet(grid, {
-        openPane: () => {},
-        openMenu: () => {},
-        onRemoved: (keys) => removed.push(keys),
-    });
-    return { fleet, grid, removed };
-}
+import { event, makeFleet } from './helpers.js';
 
 test('an event for a new session adds its card', (t) => {
     const { fleet, grid, removed } = makeFleet(t);

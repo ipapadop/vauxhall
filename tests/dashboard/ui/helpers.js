@@ -6,54 +6,18 @@
  * @description Shared setup for the frontend tests that boot the whole dashboard.
  */
 
+import { readFileSync } from 'node:fs';
+
 import { parseHTML } from 'linkedom';
 
+import { createFleet } from '../../../vauxhall/dashboard/ui/js/fleet.js';
 import { clearAgents } from '../../../vauxhall/dashboard/ui/js/state.js';
+// xterm.js reads the browser's globals while it loads, and a test's window is
+// too small for that. Loaded here, before any test has one, it stays loaded.
+import '../../../vauxhall/dashboard/ui/vendor/xterm.js';
 
-export const PAGE = `
-    <html><body>
-        <div id="js-status"></div>
-        <button id="clear-btn"></button>
-        <button id="clear-stale-btn"></button>
-        <input id="search-input" value="">
-        <select id="sort-select">
-            <option value="recent" selected>Recent</option>
-            <option value="name">Name</option>
-            <option value="status">Status</option>
-            <option value="tokens">Tokens</option>
-        </select>
-        <input type="checkbox" id="attention-first-toggle">
-        <input type="checkbox" id="notify-toggle">
-        <div id="fleet-summary"></div>
-        <div id="agent-grid"></div>
-        <dialog id="history-modal">
-            <button type="button" class="close-btn"></button>
-            <div id="modal-agent-name"></div>
-            <span id="modal-agent-meta"></span>
-            <button type="button" id="modal-copy-path"></button>
-            <span id="modal-copy-status"></span>
-            <input id="modal-search" value="">
-            <select id="modal-state-filter"><option value="ALL" selected>All</option></select>
-            <div id="modal-history-body"></div>
-        </dialog>
-        <dialog id="card-menu-modal">
-            <button type="button" id="card-menu-close"></button>
-            <button type="button" id="card-menu-hide">Hide until next event</button>
-            <button type="button" id="card-menu-denylist">Add agent to denylist</button>
-        </dialog>
-        <button id="install-hooks-btn"></button>
-        <dialog id="install-dialog">
-            <code id="install-path"></code>
-            <fieldset id="install-agents"><legend>Agents</legend></fieldset>
-            <p id="install-error"></p>
-            <pre id="install-log"></pre>
-            <p id="install-outcome"></p>
-            <button type="button" id="install-run"></button>
-            <button type="button" id="install-another"></button>
-            <button type="button" id="install-close"></button>
-        </dialog>
-    </body></html>
-`;
+/** The real page, so that tests can't drift from its markup. */
+export const PAGE = readFileSync(new URL('../../../vauxhall/dashboard/ui/index.html', import.meta.url), 'utf8');
 
 /**
  * Starts the dashboard against a fresh document and returns its test handles.
@@ -108,7 +72,21 @@ export async function bootDashboard(t, ipcOverrides = {}, { pyloidLate = false }
     globalThis.localStorage = { getItem: () => null, setItem: () => {} };
     const originalSetInterval = globalThis.setInterval;
     const originalAnimationFrame = globalThis.requestAnimationFrame;
+    // A timer that outlives its test, such as a delayed save, would act on the
+    // next test's window.
+    const originalSetTimeout = globalThis.setTimeout;
+    const timers = [];
+    const trackedSetTimeout = (...args) => {
+        const timer = originalSetTimeout(...args);
+        timers.push(timer);
+        return timer;
+    };
+    globalThis.setTimeout = trackedSetTimeout;
     t.after(() => {
+        // Mocked timers put back the function they replaced.
+        t.mock.timers.reset();
+        if (globalThis.setTimeout === trackedSetTimeout) globalThis.setTimeout = originalSetTimeout;
+        timers.forEach((timer) => clearTimeout(timer));
         globalThis.setInterval = originalSetInterval;
         globalThis.requestAnimationFrame = originalAnimationFrame;
         clearAgents();
@@ -156,4 +134,38 @@ export function cardOrder(document) {
     return [...document.getElementById('agent-grid').children].map(
         (card) => card.querySelector('.agent-name').textContent,
     );
+}
+
+/**
+ * Returns a telemetry event for a session.
+ * @param {string} session - The session ID.
+ * @param {object} [overrides] - Fields replacing the defaults.
+ * @returns {object} The event.
+ */
+export function event(session, overrides = {}) {
+    return { agent: 'Codex', workspace: '/home/user/project', session_id: session, state: 'Acting', details: { tool: 'Bash' }, ...overrides };
+}
+
+/**
+ * Builds a page and a fleet over its grid, recording removals. The page is
+ * built from each test, and the shared card state cleared after it.
+ * @param {object} t - The test context.
+ * @returns {{fleet: object, grid: HTMLElement, removed: string[][]}} The fleet,
+ *   its grid, and each batch of keys passed to `onRemoved`.
+ */
+export function makeFleet(t) {
+    const { document, window } = parseHTML('<html><body><div id="agent-grid"></div></body></html>');
+    globalThis.document = document;
+    globalThis.window = window;
+    clearAgents();
+    t.after(clearAgents);
+    const grid = document.getElementById('agent-grid');
+    const removed = [];
+    const panes = [];
+    const fleet = createFleet(grid, {
+        openPane: (key) => panes.push(key),
+        openMenu: () => {},
+        onRemoved: (keys) => removed.push(keys),
+    });
+    return { fleet, grid, removed, panes };
 }

@@ -23,33 +23,10 @@ from tests.dashboard.terminal_host import WAIT_SECONDS, TerminalHost, wait_until
 from vauxhall.dashboard.terminal_child import (
     PROGRAMS,
     attach_argv,
-    child_environment,
     create_argv,
     main,
 )
-
-
-def test_child_environment_drops_dashboard_settings() -> None:
-    """The child gets no broker password, Qt setting, or enclosing tmux."""
-    kept = {"PATH": "/bin", "HOME": "/home/me", "LANG": "C.UTF-8"}
-    dropped = dict.fromkeys(
-        (
-            "VAUXHALL_MQTT_PASSWORD",
-            "VAUXHALL_MQTT_HOST",
-            "QTWEBENGINE_CHROMIUM_FLAGS",
-            "QTWEBENGINE_DICTIONARIES_PATH",
-            "QSG_RHI_BACKEND",
-            "QT_QUICK_BACKEND",
-            "TMUX",
-            "TMUX_PANE",
-        ),
-        "x",
-    )
-
-    assert child_environment({**kept, **dropped, "TERM": "dumb"}) == {
-        **kept,
-        "TERM": "xterm-256color",
-    }
+from vauxhall.dashboard.terminals import child_environment
 
 
 @pytest.mark.parametrize("shell", ["bash", "zsh", "fish"])

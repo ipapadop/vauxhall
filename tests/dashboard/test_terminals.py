@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from vauxhall.dashboard.terminal_links import Terminal
-from vauxhall.dashboard.terminals import Terminals, registry_path
+from vauxhall.dashboard.terminals import Terminals, child_environment, registry_path
 
 TOOLS = {"tmux", "pgrep", "pkill"}
 
@@ -127,3 +127,26 @@ def test_each_place_has_its_own_registry(tmp_path: Path) -> None:
     unnamed = registry_path({}, machine_id=tmp_path / "missing")
 
     assert len({here, other_directory, other_machine, unnamed}) == 4
+
+
+def test_child_environment_drops_dashboard_settings() -> None:
+    """The child gets no broker password, Qt setting, or enclosing tmux."""
+    kept = {"PATH": "/bin", "HOME": "/home/me", "LANG": "C.UTF-8"}
+    dropped = dict.fromkeys(
+        (
+            "VAUXHALL_MQTT_PASSWORD",
+            "VAUXHALL_MQTT_HOST",
+            "QTWEBENGINE_CHROMIUM_FLAGS",
+            "QTWEBENGINE_DICTIONARIES_PATH",
+            "QSG_RHI_BACKEND",
+            "QT_QUICK_BACKEND",
+            "TMUX",
+            "TMUX_PANE",
+        ),
+        "x",
+    )
+
+    assert child_environment({**kept, **dropped, "TERM": "dumb"}) == {
+        **kept,
+        "TERM": "xterm-256color",
+    }

@@ -19,6 +19,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 from urllib.parse import urlsplit
 
@@ -32,7 +33,11 @@ from vauxhall.dashboard.terminal_socket import (
     REFUSED,
     TerminalSocket,
 )
+from vauxhall.dashboard.terminals import child_environment
 from vauxhall.dashboard.ui_server import UIServer
+
+if TYPE_CHECKING:
+    from tests.dashboard.terminal_host import TerminalHost
 
 HANDLE = "handle-1"
 WAIT_SECONDS = 10
@@ -191,15 +196,22 @@ class Client:
 class Relay:
     """A running UI server whose terminals run a test program."""
 
-    def __init__(self, root: Path, *, first_message_seconds: float = 5.0) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        first_message_seconds: float = 5.0,
+        command: Callable[[str], list[str]] | None = None,
+        environment: dict[str, str] | None = None,
+    ) -> None:
         """Start the server."""
         self.root = root
         self.program = ECHO
         self.attached: list[str] = []
         self.clock = Clock()
-        self.environment = dict(os.environ)
+        self.environment = environment or dict(os.environ)
         self.socket = TerminalSocket(
-            self._argv,
+            command or self._argv,
             self.environment,
             clock=self.clock,
             first_message_seconds=first_message_seconds,
@@ -774,3 +786,47 @@ async def test_a_shutdown_that_runs_out_of_time_still_ends_the_program(
 
     assert gone(pid)
     assert not relay.server._thread.is_alive()
+
+
+def test_shows_and_types_into_a_real_session(
+    tmp_path: Path, host: "TerminalHost"
+) -> None:
+    """Leaving the page detaches from tmux, and the agent keeps running."""
+    from diavlos import SessionStatus  # noqa: PLC0415
+
+    from vauxhall.dashboard.terminal_child import attach_argv  # noqa: PLC0415
+
+    host.agent("echo agent started; exec cat")
+    handle = host.create(host.root)
+    relay = Relay(
+        tmp_path,
+        command=lambda _handle: attach_argv(host.registry, handle),
+        environment=child_environment(os.environ),
+    )
+
+    async def visit() -> None:
+        """Watch, type, and leave."""
+        async with relay.attach(rows=30, cols=101) as client:
+            await client.read_until(b"agent started")
+            size = host.tmux("list-clients", "-F", "#{client_height} #{client_width}")
+            assert size == "30 101"
+            await client.ws.send_bytes(b"viewing\r")
+            await client.ws.send_json({"rows": 31, "cols": 102})
+            await eventually(
+                lambda: host.tmux("list-clients", "-F", "#{client_width}") == "102",
+                "the resize",
+            )
+            assert relay.control(client, controlling=True) is True
+            await client.ws.send_bytes(b"typed text\r")
+            await client.read_until(b"typed text")
+        await eventually(lambda: host.tmux("list-clients") == "", "the detach")
+
+    try:
+        asyncio.run(visit())
+    finally:
+        relay.server.close(1.0)
+
+    assert host.status(handle) is SessionStatus.ACTIVE
+    pane = host.pane(handle)
+    assert "typed text" in pane
+    assert "viewing" not in pane

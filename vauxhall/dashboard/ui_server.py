@@ -5,6 +5,7 @@
 
 import asyncio
 import logging
+import secrets
 import socket
 import sys
 import threading
@@ -15,11 +16,6 @@ from aiohttp import web
 from vauxhall.dashboard.terminal_socket import TerminalSocket
 
 logger = logging.getLogger(__name__)
-
-CONTENT_SECURITY_POLICY = (
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
-    "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
-)
 
 # Time for the loop to stop once cleanup ends or is cancelled.
 _STOP_GRACE_SECONDS = 0.1
@@ -78,12 +74,13 @@ class UIServer:
         Args:
             directory: The directory holding ``index.html`` and its assets.
             port: The port, or 0 for one the system picks.
-            terminal: Serves agent terminals at ``/terminal``, if given.
+            terminal: Serves agent terminals at ``/terminal``, if available.
 
         Raises:
             OSError: The port can't be bound.
         """
         self._root = directory.resolve()
+        self.style_nonce = secrets.token_urlsafe(16)
         sock = _bind(port)
         self.url = f"http://127.0.0.1:{sock.getsockname()[1]}/index.html"
 
@@ -91,7 +88,7 @@ class UIServer:
         if terminal is not None:
             _add_terminal(app, terminal)
         app.router.add_get("/{path:.*}", self._handle)
-        app.on_response_prepare.append(_add_policy)
+        app.on_response_prepare.append(self._add_policy)
         self._runner = web.AppRunner(app, access_log=None)
         self._loop = asyncio.new_event_loop()
         try:
@@ -137,6 +134,24 @@ class UIServer:
             raise web.HTTPNotFound
         return web.FileResponse(path, headers={"Content-Type": content_type})
 
+    async def _add_policy(
+        self, _request: web.Request, response: web.StreamResponse
+    ) -> None:
+        """Add the content security policy, and no-cache so edits load, to responses.
+
+        Args:
+            _request: The request being answered.
+            response: The response about to be sent.
+        """
+        # The nonce admits the <style> elements that xterm.js adds, and no others.
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; "
+            f"style-src 'self' 'nonce-{self.style_nonce}'; img-src 'self'; "
+            "connect-src 'self'; object-src 'none'; base-uri 'none'; "
+            "form-action 'none'"
+        )
+        response.headers["Cache-Control"] = "no-cache"
+
     def close(self, timeout: float) -> None:
         """Stop serving and release the port.
 
@@ -169,17 +184,6 @@ class UIServer:
                 task.cancel()
             await asyncio.gather(*others, return_exceptions=True)
             asyncio.get_running_loop().stop()
-
-
-async def _add_policy(_request: web.Request, response: web.StreamResponse) -> None:
-    """Add the content security policy, and no-cache so edits load, to responses.
-
-    Args:
-        _request: The request being answered.
-        response: The response about to be sent.
-    """
-    response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
-    response.headers["Cache-Control"] = "no-cache"
 
 
 def _add_terminal(app: web.Application, terminal: TerminalSocket) -> None:

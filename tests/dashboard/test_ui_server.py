@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from vauxhall.dashboard.ui_server import CONTENT_SECURITY_POLICY, UIServer, _bind
+from vauxhall.dashboard.ui_server import UIServer, _bind
 
 
 @pytest.fixture
@@ -108,8 +108,23 @@ def test_serves_ui_files_with_fixed_types_and_the_csp(
 
     assert response.status == 200
     assert response.getheader("Content-Type") == content_type
-    assert response.getheader("Content-Security-Policy") == CONTENT_SECURITY_POLICY
+    # Spelled out, so that loosening any directive fails here.
+    assert response.getheader("Content-Security-Policy") == (
+        "default-src 'self'; script-src 'self'; "
+        f"style-src 'self' 'nonce-{server.style_nonce}'; "
+        "img-src 'self'; connect-src 'self'; object-src 'none'; "
+        "base-uri 'none'; form-action 'none'"
+    )
     assert response.getheader("Cache-Control") == "no-cache"
+
+
+def test_each_server_has_its_own_nonce(server: UIServer, ui_dir: Path) -> None:
+    """A page can't guess the nonce that admits styles."""
+    other = UIServer(ui_dir, 0)
+    other.close(1.0)
+
+    assert len(server.style_nonce) >= 22
+    assert server.style_nonce != other.style_nonce
 
 
 @pytest.mark.parametrize(

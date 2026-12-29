@@ -33,6 +33,19 @@ logger = logging.getLogger(__name__)
 
 CLOSING = "The dashboard is closing"
 
+# Set by Pyloid or vauxhall.dashboard.graphics for the dashboard's own window,
+# or by the tmux that the dashboard itself runs in.
+_DROPPED_VARIABLES = frozenset(
+    {
+        "QSG_RHI_BACKEND",
+        "QTWEBENGINE_CHROMIUM_FLAGS",
+        "QTWEBENGINE_DICTIONARIES_PATH",
+        "QT_QUICK_BACKEND",
+        "TMUX",
+        "TMUX_PANE",
+    }
+)
+
 _Event = tuple[str, dict[str, object]]
 _Job = Callable[[], _Event | None]
 
@@ -83,6 +96,26 @@ def registry_path(
     place = json.dumps([machine, environ.get("TMUX_TMPDIR", "")])
     digest = hashlib.sha256(place.encode()).hexdigest()[:16]
     return user_config_path(f"terminals-{digest}.json")
+
+
+def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
+    """Return the environment for a child process of ``terminal_child``.
+
+    A new tmux server keeps the environment of the process that starts it, so
+    the child must not carry the dashboard's MQTT password or Qt settings.
+
+    Args:
+        environ: The dashboard's environment.
+
+    Returns:
+        The environment without the dashboard's own settings.
+    """
+    kept = {
+        name: value
+        for name, value in environ.items()
+        if name not in _DROPPED_VARIABLES and not name.startswith("VAUXHALL_")
+    }
+    return {**kept, "TERM": "xterm-256color"}
 
 
 class Terminals:
@@ -360,10 +393,7 @@ class Terminals:
         Raises:
             TerminalError: If no session started.
         """
-        from vauxhall.dashboard.terminal_child import (  # noqa: PLC0415
-            child_environment,
-            create_argv,
-        )
+        from vauxhall.dashboard.terminal_child import create_argv  # noqa: PLC0415
 
         argv = create_argv(self._registry, agent, directory)
         with self._lock:

@@ -19,7 +19,7 @@ from vauxhall.core.config_store import (
     check_user_config,
     save_user_config,
 )
-from vauxhall.core.json_types import is_json_object
+from vauxhall.core.json_types import is_json_array, is_json_object
 from vauxhall.core.logging import get_logger
 from vauxhall.core.telemetry import telemetry_validation_error
 from vauxhall.dashboard.config import DashboardConfig
@@ -36,12 +36,15 @@ from vauxhall.dashboard.settings_editor import (
     hook_changes_for,
 )
 from vauxhall.dashboard.terminal_links import LinkTable
+from vauxhall.dashboard.terminal_socket import TerminalSocket
+from vauxhall.dashboard.terminals import Terminals
 from vauxhall.dashboard.ui_state import (
     load_ui_state,
     update_ui_state,
     visible_position,
     window_geometry,
 )
+from vauxhall.hooks.agents import INSTALLERS
 from vauxhall.hooks.config import HookConfig
 
 logger = get_logger(__name__)
@@ -51,6 +54,8 @@ ICON_FILE = UI_DIR / "icon.png"
 # At exit, long enough for a connected client to send its DISCONNECT; a client
 # still inside a connect attempt has nothing to close cleanly.
 SHUTDOWN_CLOSE_SECONDS = 1.0
+
+_NO_SUCH_TERMINAL = "No such terminal"
 
 WindowEvent = Callable[[str, object], None]
 
@@ -107,11 +112,15 @@ def queue_to_ui_thread(handler: WindowEvent) -> WindowEvent:
 class DashboardApp:
     """Encapsulates the Dashboard application state and logic."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         app: Pyloid,
         queue_to_ui: Callable[[WindowEvent], WindowEvent] = queue_to_ui_thread,
         launch_installer: Callable[..., Any] = subprocess.Popen,
+        *,
+        create_terminals: Callable[[WindowEvent], Terminals] = Terminals,
+        terminal_socket: TerminalSocket | None = None,
+        style_nonce: str = "",
     ) -> None:
         """Initialize the Dashboard application.
 
@@ -123,6 +132,12 @@ class DashboardApp:
                 it on the UI thread without waiting.
             launch_installer: Starts the hook installer's child process, with
                 ``subprocess.Popen``'s arguments.
+            create_terminals: Creates the worker that launches agents, from the
+                event poster. ``run`` starts it.
+            terminal_socket: The socket that the UI server serves terminals
+                with, or ``None`` if it serves none.
+            style_nonce: The nonce that the UI server's policy admits styles
+                with.
         """
         self.app = app
         self.window: Any = None
@@ -142,9 +157,14 @@ class DashboardApp:
             on_notify=self._notify,
             on_copy=self._copy,
             hook_install=self.install_runner,
+            terminals=self,
         )
-        # Used by the UI thread alone.
+        # The UI thread alone uses the links and the list the page last got.
         self.links = LinkTable()
+        self.terminals = create_terminals(self._post)
+        self.terminal_socket = terminal_socket
+        self.style_nonce = style_nonce
+        self._shown_terminals: list[dict[str, Any]] = []
         self.pending_updates: deque[dict[str, Any]] = deque(
             maxlen=settings.dashboard.pending_update_limit
         )
@@ -169,6 +189,7 @@ class DashboardApp:
             logger.info("Draining %d queued updates.", len(self.pending_updates))
         self._outbox.extend(("agent-update", update) for update in self.pending_updates)
         self.pending_updates.clear()
+        self._queue_terminals()
         self._send_outbox()
 
     def _dispatch(self, name: str, data: object) -> None:
@@ -183,18 +204,46 @@ class DashboardApp:
             if generation != self._subscriber_generation:
                 return
             self.last_status = data = message
-        if name == "agent-update" and is_json_object(data):
-            # Removes the terminal's handle, which the page must not take for a
-            # detail of the event.
-            data, _ = self.links.observe(data)
+        if name == "terminals-found" and is_json_array(data):
+            for linked in self.links.replace(data):
+                self.terminals.save_link(linked)
+        elif name == "agent-update" and is_json_object(data):
+            # Also when nothing is launched: it removes the terminal's handle,
+            # which the page must not take for a detail of the event.
+            data, linked = self.links.observe(data)
+            if linked is not None:
+                self.terminals.save_link(linked)
         # Before readiness, and after the window closes, only telemetry is
         # kept; the frontend gets the last status when it becomes ready.
         if not self.ipc.is_ready:
             if name == "agent-update" and is_json_object(data):
                 self._hold(data)
             return
-        self._outbox.append((name, data))
+        if name != "terminals-found":
+            self._outbox.append((name, data))
+        # After every event, because telemetry and settings change the list too.
+        self._queue_terminals()
         self._send_outbox()
+
+    def _visible_terminals(self) -> list[dict[str, Any]]:
+        """List the terminals, without those of denylisted agents.
+
+        Returns:
+            The terminals as the page gets them.
+        """
+        denylist = settings.dashboard.agent_denylist
+        return [
+            terminal
+            for terminal in self.links.snapshot()
+            if terminal["name"] not in denylist
+        ]
+
+    def _queue_terminals(self) -> None:
+        """Put the terminals in the outbox, unless the page has this list."""
+        terminals = self._visible_terminals()
+        if terminals != self._shown_terminals:
+            self._shown_terminals = terminals
+            self._outbox.append(("terminals-changed", terminals))
 
     def _hold(self, telemetry: dict[str, Any]) -> None:
         """Keep telemetry until the frontend is ready, dropping the oldest.
@@ -245,6 +294,102 @@ class DashboardApp:
                     logger.exception("Could not send %s to the window", name)
         finally:
             self._sending = False
+
+    def get_terminals(self) -> dict[str, Any]:
+        """List the terminals for the page.
+
+        Returns:
+            The reason why terminals are unavailable, if any, and the terminals.
+        """
+        self._shown_terminals = self._visible_terminals()
+        # The page may ask while an event is being sent. A list still in the
+        # outbox is older than this one, and would replace it.
+        self._outbox = deque(e for e in self._outbox if e[0] != "terminals-changed")
+        return {
+            "unavailable": self.terminals.unavailable_reason(),
+            "terminals": self._shown_terminals,
+        }
+
+    def launch_agent(self, directory: Path, agent: str) -> dict[str, Any]:
+        """Start launching an agent in a new terminal.
+
+        Args:
+            directory: The agent's working directory.
+            agent: The agent's key in ``INSTALLERS``.
+
+        Returns:
+            Whether the work started, or the reason why not.
+        """
+        error = self.terminals.unavailable_reason()
+        name = INSTALLERS[agent].agent
+        if error is None and name in settings.dashboard.agent_denylist:
+            # It would run without a card or a way to open its terminal.
+            error = f"{name} is on the agent denylist"
+        if error is not None:
+            return {"ok": False, "error": error}
+        self.terminals.launch(agent, directory)
+        return {"ok": True}
+
+    def open_terminal(self, handle: str) -> dict[str, Any]:
+        """Issue what the page needs to show a terminal.
+
+        Args:
+            handle: The terminal's handle.
+
+        Returns:
+            The token and the style nonce, or the reason for a refusal.
+        """
+        if self.terminal_socket is None or not self._is_visible(handle):
+            return {"ok": False, "error": _NO_SUCH_TERMINAL}
+        token = self.terminal_socket.issue(handle)
+        return {"ok": True, "token": token, "nonce": self.style_nonce}
+
+    def control_terminal(self, handle: str, token: str, *, controlling: bool) -> bool:
+        """Let one attachment type into its terminal, or stop it.
+
+        Args:
+            handle: The terminal's handle.
+            token: The token that the attachment was opened with.
+            controlling: Whether input reaches the terminal.
+
+        Returns:
+            Whether that attachment still shows the terminal. Taking control
+            also needs a terminal that the page may know.
+        """
+        if controlling and not self._is_visible(handle):
+            return False
+        return self.terminal_socket is not None and self.terminal_socket.set_control(
+            handle, token, controlling=controlling
+        )
+
+    def end_agent(self, handle: str) -> dict[str, Any]:
+        """Start ending an agent's session.
+
+        A page that shows its terminal sees the attachment exit by itself.
+
+        Args:
+            handle: The terminal's handle.
+
+        Returns:
+            Whether the work started, or the reason why not.
+        """
+        if not self._is_visible(handle):
+            return {"ok": False, "error": _NO_SUCH_TERMINAL}
+        self.terminals.end(handle)
+        return {"ok": True}
+
+    def _is_visible(self, handle: str) -> bool:
+        """Return whether the page may know a terminal.
+
+        Args:
+            handle: The handle a page script sent.
+
+        Returns:
+            Whether it is running and its agent isn't denylisted.
+        """
+        return any(
+            terminal["handle"] == handle for terminal in self._visible_terminals()
+        )
 
     def on_telemetry(self, data: object) -> None:
         """Post valid telemetry to the UI thread, which holds it until ready.
@@ -476,6 +621,7 @@ class DashboardApp:
         self.mqtt = DashboardSubscriber(self.on_telemetry, self._status_callback())
         try:
             self.mqtt.start()
+            self.terminals.start()
 
             self.window.load_url(ui_url)
             self.window.show_and_focus()
@@ -486,6 +632,7 @@ class DashboardApp:
             # The window is gone once the UI loop exits; hold any late updates.
             self.ipc.is_ready = False
             self.install_runner.close(SHUTDOWN_CLOSE_SECONDS)
+            self.terminals.close(SHUTDOWN_CLOSE_SECONDS)
             self._save_window_state(saved_window)
             self.mqtt.close(self.mqtt_closer)
             if not self.mqtt_closer.finish(SHUTDOWN_CLOSE_SECONDS):

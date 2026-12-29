@@ -4,7 +4,7 @@
 """Create diavlos tmux sessions for agents, and attach a terminal to them.
 
 The dashboard is a multithreaded Qt process, so it runs this module as a child
-process, started with ``child_environment``:
+process, started with ``terminals.child_environment``:
 
 - ``create REGISTRY AGENT DIRECTORY`` prints the handle of the new session.
 - ``attach REGISTRY HANDLE`` needs a terminal as standard input, and to lead a
@@ -26,7 +26,7 @@ import shlex
 import signal
 import sys
 import termios
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 from diavlos import (
@@ -48,19 +48,6 @@ CREATE_LIMIT_SECONDS = 120
 
 _COMMAND = [sys.executable, "-P", "-m", "vauxhall.dashboard.terminal_child"]
 
-# Set by Pyloid or vauxhall.dashboard.graphics for the dashboard's own window,
-# or by the tmux that the dashboard itself runs in.
-_DROPPED_VARIABLES = frozenset(
-    {
-        "QSG_RHI_BACKEND",
-        "QTWEBENGINE_CHROMIUM_FLAGS",
-        "QTWEBENGINE_DICTIONARIES_PATH",
-        "QT_QUICK_BACKEND",
-        "TMUX",
-        "TMUX_PANE",
-    }
-)
-
 
 class DefaultServerTransport(LocalTransport):
     """Runs commands in the dashboard's own process, outside its enclosing tmux.
@@ -79,26 +66,6 @@ class DefaultServerTransport(LocalTransport):
             Its standard output.
         """
         return await super().run(f"unset TMUX TMUX_PANE; {self._resolve(command)}")
-
-
-def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
-    """Return the environment for a child process of this module.
-
-    A new tmux server keeps the environment of the process that starts it, so
-    the child must not carry the dashboard's MQTT password or Qt settings.
-
-    Args:
-        environ: The dashboard's environment.
-
-    Returns:
-        The environment without the dashboard's own settings.
-    """
-    kept = {
-        name: value
-        for name, value in environ.items()
-        if name not in _DROPPED_VARIABLES and not name.startswith("VAUXHALL_")
-    }
-    return {**kept, "TERM": "xterm-256color"}
 
 
 def create_argv(registry: Path, agent: str, directory: Path) -> list[str]:

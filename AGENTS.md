@@ -141,11 +141,11 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   `ui/js/`: `fleet.js` adds, updates, and removes cards, `card.js` renders
   one, `grid.js` filters, sorts, and summarizes them, and `history.js` draws
   the activity pane.
-  - Terminals (of these, the dashboard uses only `LinkTable` yet, to remove the
-    handle from events): `terminals.py` launches, lists,
+  - Terminals (the page doesn't use them yet): `terminals.py` launches, lists,
     and ends agent sessions on a worker thread; `terminal_sessions.py` holds its
     diavlos calls; `terminal_child.py` is the child process that creates and
-    attaches to sessions; `terminal_links.py` links cards to them.
+    attaches to sessions; `terminal_links.py` links cards to them; and
+    `terminal_socket.py` relays one to the page.
 - `vauxhall/hooks/`: The telemetry client, the Claude Code, Codex, and Gemini
   CLI hooks, and their installer. Each agent's `telemetry_hook.py` maps its
   events to handlers, most of them shared from `events.py`; `scratch.py`
@@ -497,10 +497,17 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   dashboard doesn't see leaves the terminal on the older card, as does a new
   Codex conversation, because Codex reports no such reason. One that arrives
   before the first registry reading is remembered, so `replace` doesn't restore
-  the old link. A session resumed in a second launched terminal stays linked to
+  the old link. So is the first card that reports a handle before its terminal is
+  listed, for up to `EARLY_LIMIT` handles, and `replace` links it. A session resumed in a second launched terminal stays linked to
   the first while that one runs. Links are telemetry-based, so a publisher on the
   broker can move a terminal to a card of its choice with a forged `clear` and a
   new session ID. `observe` also removes `tunnel_session` from every event.
+- **Terminal list**: The page gets the terminals from
+  `DashboardIPC.get_terminals`, and then a `terminals-changed` event with the
+  whole list after an event that changed it, so a card arrives before the link
+  to it. `launch_agent` and `end_agent` only start the work; `launch-done` and
+  `end-done` report the outcome. A denylisted agent's terminals aren't listed,
+  opened, controlled, ended, or launched, but control can still be released.
 - **Single instance**: `main()` (`vauxhall.dashboard.main`) holds a `QLockFile` on
   `~/.config/vauxhall/dashboard.lock` (`INSTANCE_LOCK_FILE`) before creating
   `Pyloid`, because two dashboards would overwrite each other's view and card
@@ -566,19 +573,20 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   macOS it would bind beside a program listening on `*:port` (`_bind`). Only `.html`, `.js`, `.css`, `.svg`,
   and `.png` files inside `ui/` are served, with fixed content types. Every
   response carries `Cache-Control: no-cache`, so edited modules load, and
-  `CONTENT_SECURITY_POLICY`: only the page's own scripts,
-  styles, and images, and no inline code, so markup takes no `style`
+  a content security policy: only the page's own scripts,
+  styles, and images, and no inline code except `<style>` elements with the
+  server's `style_nonce`, for xterm.js, so markup takes no `style`
   attribute and no inline script or handler (`ui_security.test.js`). Setting `element.style` from script is allowed.
   Pyloid injects its bridge with `runJavaScript`, which the policy doesn't
   govern. Navigation away from the page isn't blocked: that needs
   `QWebEnginePage.acceptNavigationRequest`, which Pyloid doesn't expose.
 - **Terminal socket**: `vauxhall.dashboard.terminal_socket.TerminalSocket`
-  serves `/terminal` when `UIServer` is given one, which `main()` doesn't do
-  yet, and relays a pseudo-terminal. It refuses a request whose `Host` or
-  `Origin` isn't the bound address. The page's first message carries a token from
-  `issue`: random, for one handle, used once, and valid for 10 seconds. A
-  terminal has one attachment; a new one replaces it. The backend, not the page,
-  enforces view-only: `set_control` names the attachment by its token, so a late
+  serves `/terminal` on the UI server and relays a pseudo-terminal. It refuses a
+  request whose `Host` or `Origin` isn't the bound address. The page's first
+  message carries a token from `DashboardIPC.open_terminal`: random, for one
+  handle, used once, and valid for 10 seconds. A terminal has one attachment; a
+  new one replaces it. The backend, not the page, enforces view-only:
+  `DashboardIPC.control_terminal` names the attachment by its token, so a late
   grant can't reach a newer one. Each read of output waits for the last send.
   Detaching sends SIGHUP to the attach process group, then SIGKILL. Terminal bytes
   and tokens are never logged.

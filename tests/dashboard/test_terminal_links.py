@@ -8,7 +8,12 @@ import json
 
 import pytest
 
-from vauxhall.dashboard.terminal_links import Card, LinkTable, Terminal
+from vauxhall.dashboard.terminal_links import (
+    EARLY_LIMIT,
+    Card,
+    LinkTable,
+    Terminal,
+)
 
 
 def _terminal(handle: str = "h1", card: Card | None = None) -> Terminal:
@@ -253,3 +258,60 @@ def test_a_session_resumed_as_itself_gets_its_terminal_back() -> None:
     assert table.observe(_event())[1] is None
     now = 10.0
     assert table.observe(_event())[1] == _terminal(card=("Claude Code", "s1"))
+
+
+def test_an_event_before_its_terminal_is_listed_links_it() -> None:
+    """An agent can report, then wait for input, before the registry is read."""
+    table = LinkTable()
+    table.observe(_event("s1"))
+    table.observe(_event("s2"))
+
+    linked = _terminal(card=("Claude Code", "s1"))
+    assert table.replace([_terminal(), _terminal("h2")]) == [linked]
+    assert _cards(table) == {"h1": ("Claude Code", "s1"), "h2": None}
+    assert table.replace([_terminal(), _terminal("h2")]) == []
+
+
+@pytest.mark.parametrize(
+    ("event", "listed"),
+    [
+        (_event(agent="Codex"), [_terminal()]),
+        (_event(), [_terminal(card=("Claude Code", "s0"))]),
+        (_event(), [_terminal("h2", ("Claude Code", "s1")), _terminal()]),
+        (_event(), [_terminal(), _terminal("h2", ("Claude Code", "s1"))]),
+    ],
+    ids=["another agent", "saved card", "linked elsewhere", "linked elsewhere later"],
+)
+def test_an_early_event_follows_the_rules_for_links(
+    event: dict, listed: list[Terminal]
+) -> None:
+    """It links only what the same event would link after the list."""
+    table = LinkTable()
+    table.observe(event)
+    before = {terminal.handle: terminal.card for terminal in listed}
+
+    assert table.replace(listed) == []
+    assert _cards(table) == before
+
+
+def test_an_early_session_that_was_replaced_is_not_linked() -> None:
+    """The terminal belongs to the session that continues."""
+    table = LinkTable()
+    table.observe(_event("s1"))
+    table.observe(_event("s1", state="Idle", end_reason="clear"))
+    table.observe(_event("s2"))
+
+    table.replace([_terminal()])
+
+    assert _cards(table) == {"h1": ("Claude Code", "s2")}
+
+
+def test_early_events_are_limited() -> None:
+    """A publisher can invent handles, and the list may never come."""
+    table = LinkTable()
+    for number in range(EARLY_LIMIT + 1):
+        table.observe(_event(f"s{number}", f"h{number}"))
+
+    table.replace([_terminal("h0"), _terminal(f"h{EARLY_LIMIT}")])
+
+    assert _cards(table) == {"h0": ("Claude Code", "s0"), f"h{EARLY_LIMIT}": None}

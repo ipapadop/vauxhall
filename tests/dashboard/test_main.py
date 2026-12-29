@@ -16,6 +16,7 @@ import pytest
 from vauxhall.dashboard.main import (
     INSTANCE_LOCK_FILE,
     UI_DIR,
+    _attach_command,
     _lock_dashboard,
     _serve_ui,
 )
@@ -260,3 +261,66 @@ def test_serve_ui_exits_when_another_program_holds_the_port(
     assert exited.value.code == 1
     assert f"127.0.0.1:{listening_port}" in caplog.text
     assert "dashboard.port" in caplog.text
+
+
+def test_dashboard_main_serves_terminals_and_starts_without_diavlos(
+    free_port: int, tmp_path: Path
+) -> None:
+    """One socket and nonce reach the server and the app; diavlos is optional."""
+    # Terminals ask for tmux first, which this machine may lack.
+    tmux = tmp_path / "tmux"
+    tmux.touch()
+    tmux.chmod(0o755)
+    code = """
+import sys
+import threading
+import urllib.error
+import urllib.request
+
+sys.modules["diavlos"] = None
+
+import vauxhall.dashboard.main
+
+def run(self, url):
+    self.terminals.start()
+    print("threads:", [t.name for t in threading.enumerate() if t.name == "terminals"])
+    print("terminals:", self.ipc.get_terminals())
+    with urllib.request.urlopen(url, timeout=5) as page:
+        policy = page.headers["Content-Security-Policy"]
+    print("nonce:", f"'nonce-{self.style_nonce}'" in policy)
+    try:
+        urllib.request.urlopen(url.replace("index.html", "terminal"), timeout=5)
+    except urllib.error.HTTPError as error:
+        print("socket:", error.code, self.terminal_socket is not None)
+
+vauxhall.dashboard.main.DashboardApp.run = run
+vauxhall.dashboard.main.main()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={
+            **os.environ,
+            "PATH": os.pathsep.join([str(tmp_path), os.environ["PATH"]]),
+            "QT_QPA_PLATFORM": "offscreen",
+            "VAUXHALL_DASHBOARD_PORT": str(free_port),
+        },
+    )
+
+    missing = "the diavlos package" if sys.platform == "linux" else "Linux"
+    assert "threads: []" in result.stdout
+    assert f'terminals: {{"unavailable": "Terminals need {missing}"' in result.stdout
+    assert "nonce: True" in result.stdout
+    # The route exists, and refuses a request that isn't from the page.
+    assert "socket: 403 True" in result.stdout
+
+
+def test_attach_command_names_the_registry_and_the_session() -> None:
+    """The child looks the session up where the worker recorded it."""
+    pytest.importorskip("diavlos")
+
+    command = _attach_command(Path("/sessions.json"), "h1")
+
+    assert command[-3:] == ["attach", str(Path("/sessions.json")), "h1"]

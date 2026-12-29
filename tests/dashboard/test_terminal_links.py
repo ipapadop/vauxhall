@@ -315,3 +315,17 @@ def test_early_events_are_limited() -> None:
     table.replace([_terminal("h0"), _terminal(f"h{EARLY_LIMIT}")])
 
     assert _cards(table) == {"h0": ("Claude Code", "s0"), f"h{EARLY_LIMIT}": None}
+
+
+def test_early_replaced_sessions_are_limited() -> None:
+    """Without terminals no list comes, so invented handles must not add up."""
+    table = LinkTable()
+    for number in range(EARLY_LIMIT + 1):
+        table.observe(
+            _event(f"s{number}", f"h{number}", state="Idle", end_reason="clear")
+        )
+
+    last = f"h{EARLY_LIMIT}", ("Claude Code", f"s{EARLY_LIMIT}")
+    table.replace([_terminal("h0", ("Claude Code", "s0")), _terminal(*last)])
+
+    assert _cards(table) == {"h0": None, last[0]: last[1]}

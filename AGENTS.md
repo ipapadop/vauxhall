@@ -141,11 +141,12 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   `ui/js/`: `fleet.js` adds, updates, and removes cards, `card.js` renders
   one, `grid.js` filters, sorts, and summarizes them, and `history.js` draws
   the activity pane.
-  - Terminals (the page doesn't use them yet): `terminals.py` launches, lists,
+  - Terminals (no card opens one yet): `terminals.py` launches, lists,
     and ends agent sessions on a worker thread; `terminal_sessions.py` holds its
     diavlos calls; `terminal_child.py` is the child process that creates and
     attaches to sessions; `terminal_links.py` links cards to them; and
-    `terminal_socket.py` relays one to the page.
+    `terminal_socket.py` relays one to the page, where `terminal.js` shows it in
+    the pane's **Terminal** tab with xterm.js, from `ui/vendor/`.
 - `vauxhall/hooks/`: The telemetry client, the Claude Code, Codex, and Gemini
   CLI hooks, and their installer. Each agent's `telemetry_hook.py` maps its
   events to handlers, most of them shared from `events.py`; `scratch.py`
@@ -498,7 +499,7 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   Codex conversation, because Codex reports no such reason. One that arrives
   before the first registry reading is remembered, so `replace` doesn't restore
   the old link. So is the first card that reports a handle before its terminal is
-  listed, for up to `EARLY_LIMIT` handles, and `replace` links it. A session resumed in a second launched terminal stays linked to
+  listed, and `replace` links it. Each memory holds up to `EARLY_LIMIT` handles. A session resumed in a second launched terminal stays linked to
   the first while that one runs. Links are telemetry-based, so a publisher on the
   broker can move a terminal to a card of its choice with a forged `clear` and a
   new session ID. `observe` also removes `tunnel_session` from every event.
@@ -590,6 +591,15 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   grant can't reach a newer one. Each read of output waits for the last send.
   Detaching sends SIGHUP to the attach process group, then SIGKILL. Terminal bytes
   and tokens are never logged.
+- **xterm.js**: `ui/vendor/` holds xterm.js and its fit addon, with licenses.
+  It adds `<style>` elements, so `terminal.openStyled` gives those the
+  server's `style_nonce` while the terminal opens. It writes 24-bit colors as
+  `style` attributes, which no nonce admits, so `openStyled` also replaces the
+  private `_rowFactory._addStyle` with one that uses `element.style`. The
+  version is pinned, and `vendor.test.js` and `test_terminal_page.py` fail if an
+  upgrade breaks either. To upgrade, change the version in `package.json` and
+  copy the files that `vendor.test.js` names. The tab swallows the sequences that
+  xterm.js would answer as input, and clipboard access (OSC 52).
 - **Opening links**: `DashboardIPC.open_url` opens only `http` and `https`
   URLs with a host and no whitespace or control characters, which `urlsplit`
   drops before checking, through its `open_browser` attribute (`webbrowser.open`;
@@ -736,8 +746,10 @@ All contributors, including AI agents, must:
      After changing metadata, entry points, or bundled assets, also run
      `python -m build` and `twine check dist/*` to reproduce that check locally.
    - `.venv/bin/pytest -m packaged` runs the packaged dashboard startup test,
-     which is deselected by default because it downloads Qt. CI runs it on
-     Linux, macOS, and Windows.
+     which downloads Qt, and on Linux the Terminal tab in QtWebEngine
+     (`test_terminal_page.py`), which needs its system libraries. Both are
+     deselected by default. CI runs the startup test on Linux, macOS, and
+     Windows, and the tab's on Linux only.
    - With Node.js 20.19 or newer, run `npm test` for the frontend.
    - Frontend tests run with `--test-isolation=none`, so all files share one
      root: a top-level `beforeEach`, `afterEach`, `before`, or `after` runs

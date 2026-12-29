@@ -31,25 +31,6 @@ _CONTENT_TYPES = {
 }
 
 
-def content_security_policy(nonce: str) -> str:
-    """Return the policy for every response.
-
-    xterm.js adds ``<style>`` elements, which the nonce admits without allowing
-    every inline style.
-
-    Args:
-        nonce: The value that such an element's ``nonce`` must have.
-
-    Returns:
-        The header's value.
-    """
-    return (
-        f"default-src 'self'; script-src 'self'; style-src 'self' 'nonce-{nonce}'; "
-        "img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
-        "form-action 'none'"
-    )
-
-
 def _bind(port: int) -> socket.socket:
     """Bind a listening socket on ``127.0.0.1:port`` that no one else holds.
 
@@ -162,8 +143,13 @@ class UIServer:
             _request: The request being answered.
             response: The response about to be sent.
         """
-        policy = content_security_policy(self.style_nonce)
-        response.headers["Content-Security-Policy"] = policy
+        # The nonce admits the <style> elements that xterm.js adds, and no others.
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; "
+            f"style-src 'self' 'nonce-{self.style_nonce}'; img-src 'self'; "
+            "connect-src 'self'; object-src 'none'; base-uri 'none'; "
+            "form-action 'none'"
+        )
         response.headers["Cache-Control"] = "no-cache"
 
     def close(self, timeout: float) -> None:

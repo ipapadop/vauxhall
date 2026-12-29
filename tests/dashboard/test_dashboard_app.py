@@ -3,7 +3,6 @@
 
 """Tests for Vauxhall Dashboard components."""
 
-import importlib.util
 import json
 import threading
 import time
@@ -41,7 +40,6 @@ from vauxhall.dashboard.app import (  # noqa: E402
 )
 from vauxhall.dashboard.main import _set_chromium_flags  # noqa: E402
 from vauxhall.dashboard.terminal_links import Terminal  # noqa: E402
-from vauxhall.dashboard.terminal_socket import TerminalSocket  # noqa: E402
 from vauxhall.dashboard.terminals import Terminals  # noqa: E402
 
 if TYPE_CHECKING:
@@ -688,16 +686,14 @@ def _terminal_app(
     *terminals: Terminal,
     ready: bool = True,
     reason: str | None = None,
-    socket: object = None,
+    socket: MagicMock | None = None,
 ) -> DashboardApp:
     """Return a dashboard whose worker found some terminals."""
     dashboard = DashboardApp(
         MagicMock(),
         queue_to_ui=run_now,
         create_terminals=partial(FakeTerminals, reason=reason),
-        terminal_socket=(
-            TerminalSocket(lambda _handle: [], {}) if socket is None else socket
-        ),
+        terminal_socket=MagicMock() if socket is None else socket,
         style_nonce="page-nonce",
     )
     dashboard.window = MagicMock()
@@ -997,7 +993,6 @@ def test_the_worker_runs_only_while_the_app_does() -> None:
     assert dashboard.terminals.calls == [("start",), ("close", SHUTDOWN_CLOSE_SECONDS)]
 
 
-@pytest.mark.skipif(importlib.util.find_spec("diavlos") is None, reason="needs diavlos")
 def test_a_launched_agent_is_linked_and_outlives_the_dashboard(
     host: "TerminalHost",
 ) -> None:

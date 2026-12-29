@@ -9,7 +9,6 @@ thread and the server in its own, as in the dashboard.
 
 import asyncio
 import functools
-import importlib.util
 import json
 import logging
 import os
@@ -197,15 +196,22 @@ class Client:
 class Relay:
     """A running UI server whose terminals run a test program."""
 
-    def __init__(self, root: Path, *, first_message_seconds: float = 5.0) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        first_message_seconds: float = 5.0,
+        command: Callable[[str], list[str]] | None = None,
+        environment: dict[str, str] | None = None,
+    ) -> None:
         """Start the server."""
         self.root = root
         self.program = ECHO
         self.attached: list[str] = []
         self.clock = Clock()
-        self.environment = dict(os.environ)
+        self.environment = environment or dict(os.environ)
         self.socket = TerminalSocket(
-            self._argv,
+            command or self._argv,
             self.environment,
             clock=self.clock,
             first_message_seconds=first_message_seconds,
@@ -782,7 +788,6 @@ async def test_a_shutdown_that_runs_out_of_time_still_ends_the_program(
     assert not relay.server._thread.is_alive()
 
 
-@pytest.mark.skipif(importlib.util.find_spec("diavlos") is None, reason="needs diavlos")
 def test_shows_and_types_into_a_real_session(
     tmp_path: Path, host: "TerminalHost"
 ) -> None:
@@ -793,39 +798,33 @@ def test_shows_and_types_into_a_real_session(
 
     host.agent("echo agent started; exec cat")
     handle = host.create(host.root)
-    socket = TerminalSocket(
-        lambda name: attach_argv(host.registry, name), child_environment(os.environ)
+    relay = Relay(
+        tmp_path,
+        command=lambda _handle: attach_argv(host.registry, handle),
+        environment=child_environment(os.environ),
     )
-    server = UIServer(tmp_path, 0, socket)
-    origin = server.url.removesuffix("/index.html")
 
     async def visit() -> None:
         """Watch, type, and leave."""
-        async with (
-            aiohttp.ClientSession() as session,
-            session.ws_connect(f"{origin}/terminal", origin=origin) as ws,
-        ):
-            client = Client(ws)
-            token = socket.issue(handle)
-            await ws.send_json({"token": token, "rows": 30, "cols": 101})
+        async with relay.attach(rows=30, cols=101) as client:
             await client.read_until(b"agent started")
             size = host.tmux("list-clients", "-F", "#{client_height} #{client_width}")
             assert size == "30 101"
-            await ws.send_bytes(b"viewing\r")
-            await ws.send_json({"rows": 31, "cols": 102})
+            await client.ws.send_bytes(b"viewing\r")
+            await client.ws.send_json({"rows": 31, "cols": 102})
             await eventually(
                 lambda: host.tmux("list-clients", "-F", "#{client_width}") == "102",
                 "the resize",
             )
-            assert socket.set_control(handle, token, controlling=True) is True
-            await ws.send_bytes(b"typed text\r")
+            assert relay.control(client, controlling=True) is True
+            await client.ws.send_bytes(b"typed text\r")
             await client.read_until(b"typed text")
         await eventually(lambda: host.tmux("list-clients") == "", "the detach")
 
     try:
         asyncio.run(visit())
     finally:
-        server.close(1.0)
+        relay.server.close(1.0)
 
     assert host.status(handle) is SessionStatus.ACTIVE
     pane = host.pane(handle)

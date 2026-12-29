@@ -3,7 +3,6 @@
 
 """Tests for the dashboard entry point."""
 
-import importlib.util
 import logging
 import os
 import subprocess
@@ -21,7 +20,6 @@ from vauxhall.dashboard.main import (
     _lock_dashboard,
     _serve_ui,
 )
-from vauxhall.dashboard.terminals import Terminals
 
 
 def test_dashboard_main_initializes_configured_logging(free_port: int) -> None:
@@ -319,9 +317,10 @@ vauxhall.dashboard.main.main()
     assert "socket: 403 True" in result.stdout
 
 
-@pytest.mark.skipif(importlib.util.find_spec("diavlos") is None, reason="needs diavlos")
-def test_attach_command_uses_the_registry_of_the_worker() -> None:
-    """A terminal is looked up where the worker finds it."""
-    registry = Terminals(lambda _name, _data: None)._registry
+def test_attach_command_names_the_registry_and_the_session() -> None:
+    """The child looks the session up where the worker recorded it."""
+    pytest.importorskip("diavlos")
 
-    assert _attach_command("h1")[-3:] == ["attach", str(registry), "h1"]
+    command = _attach_command(Path("/sessions.json"), "h1")
+
+    assert command[-3:] == ["attach", str(Path("/sessions.json")), "h1"]

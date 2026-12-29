@@ -7,6 +7,7 @@ import os
 import sys
 from collections.abc import MutableMapping
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 
 from pyloid import Pyloid
@@ -19,7 +20,11 @@ from vauxhall.dashboard.app import SHUTDOWN_CLOSE_SECONDS, UI_DIR, DashboardApp
 from vauxhall.dashboard.config import dashboard_settings as settings
 from vauxhall.dashboard.graphics import set_graphics_backend
 from vauxhall.dashboard.terminal_socket import TerminalSocket
-from vauxhall.dashboard.terminals import child_environment, registry_path
+from vauxhall.dashboard.terminals import (
+    Terminals,
+    child_environment,
+    registry_path,
+)
 from vauxhall.dashboard.ui_server import UIServer
 
 logger = get_logger(__name__)
@@ -107,13 +112,14 @@ def _lock_dashboard(path: Path) -> QLockFile:
     return lock
 
 
-def _attach_command(handle: str) -> list[str]:
+def _attach_command(registry: Path, handle: str) -> list[str]:
     """Return the command that attaches its terminal to a launched session.
 
     ``terminal_child`` needs diavlos, which the ``Terminals`` worker imports
     before the page learns of any handle.
 
     Args:
+        registry: The registry file of the worker.
         handle: The session's handle.
 
     Returns:
@@ -121,7 +127,7 @@ def _attach_command(handle: str) -> list[str]:
     """
     from vauxhall.dashboard.terminal_child import attach_argv  # noqa: PLC0415
 
-    return attach_argv(registry_path(os.environ), handle)
+    return attach_argv(registry, handle)
 
 
 def _serve_ui(port: int, terminal: TerminalSocket | None = None) -> UIServer:
@@ -164,13 +170,17 @@ def main() -> None:
 
     app = Pyloid(app_name="Vauxhall Dashboard")
     try:
+        registry = registry_path(os.environ)
         # Served also where terminals are unavailable: without a token, which
         # only a listed terminal gets, it refuses every page.
-        terminal_socket = TerminalSocket(_attach_command, child_environment(os.environ))
+        terminal_socket = TerminalSocket(
+            partial(_attach_command, registry), child_environment(os.environ)
+        )
         ui_server = _serve_ui(settings.dashboard.port, terminal_socket)
         try:
             DashboardApp(
                 app,
+                create_terminals=partial(Terminals, registry=registry),
                 terminal_socket=terminal_socket,
                 style_nonce=ui_server.style_nonce,
             ).run(ui_server.url)

@@ -611,26 +611,23 @@ class DashboardIPC(PyloidIPC):
 
         Returns:
             str: JSON with ``ok``, false when the page no longer shows the
-                terminal, or doesn't yet.
+                terminal, or doesn't yet. A failure adds an ``error``.
         """
         request = _json_object(payload) or {}
         handle, token = request.get("handle"), request.get("token")
         controlling = request.get("controlling")
         if (
-            self.terminals is None
-            or not isinstance(handle, str)
+            not isinstance(handle, str)
             or not isinstance(token, str)
             or not isinstance(controlling, bool)
         ):
             return json.dumps({"ok": False})
-        try:
-            changed = self.terminals.control_terminal(
-                handle, token, controlling=controlling
-            )
-        except Exception:
-            logger.exception("Failed to change the control of a terminal")
-            changed = False
-        return json.dumps({"ok": changed})
+        return self._ask_terminals(
+            lambda terminals: {
+                "ok": terminals.control_terminal(handle, token, controlling=controlling)
+            },
+            "Could not change control of the terminal",
+        )
 
     @Bridge(str, result=str)
     def end_agent(self, handle: str) -> str:

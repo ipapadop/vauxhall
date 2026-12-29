@@ -378,12 +378,11 @@ def _ask_every_terminal_method(ipc: DashboardIPC, directory: Path) -> list[dict]
 
 def test_terminal_methods_without_a_backend(tmp_path: Path) -> None:
     """Without a backend there is no terminal, and nothing raises."""
-    listed, controlled, *others = _ask_every_terminal_method(DashboardIPC(), tmp_path)
+    listed, *others = _ask_every_terminal_method(DashboardIPC(), tmp_path)
 
     reason = "Terminals are unavailable"
     assert listed == {"unavailable": reason, "terminals": []}
-    assert controlled == {"ok": False}
-    assert others == [{"ok": False, "error": reason}] * 3
+    assert others == [{"ok": False, "error": reason}] * 4
 
 
 def test_terminal_backend_errors_are_reported(
@@ -401,11 +400,11 @@ def test_terminal_backend_errors_are_reported(
         )
     )
 
-    listed, controlled, *others = _ask_every_terminal_method(ipc, tmp_path)
+    listed, *others = _ask_every_terminal_method(ipc, tmp_path)
 
     assert listed == {"unavailable": "Could not list the terminals", "terminals": []}
-    assert controlled == {"ok": False}
     assert [other["error"] for other in others] == [
+        "Could not change control of the terminal",
         "The agent could not start",
         "Could not open the terminal",
         "Could not end the agent",

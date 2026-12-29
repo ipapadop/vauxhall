@@ -304,9 +304,7 @@ class DashboardApp:
         self._shown_terminals = self._visible_terminals()
         # The page may ask while an event is being sent. A list still in the
         # outbox is older than this one, and would replace it.
-        lists = [event for event in self._outbox if event[0] == "terminals-changed"]
-        for event in lists:
-            self._outbox.remove(event)
+        self._outbox = deque(e for e in self._outbox if e[0] != "terminals-changed")
         return {
             "unavailable": self.terminals.unavailable_reason(),
             "terminals": self._shown_terminals,

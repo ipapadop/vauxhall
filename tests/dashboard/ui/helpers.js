@@ -130,6 +130,9 @@ export async function bootDashboard(t, ipcOverrides = {}, { pyloidLate = false }
     return { document, clipboard, listeners, window, pyloid, intervals };
 }
 
+/** Lets settled promises and their callbacks run. */
+export const settle = () => new Promise((resolve) => setImmediate(resolve));
+
 /**
  * Chooses an option in a select, the way clicking it would.
  * @param {HTMLSelectElement} select - The select element.

@@ -12,7 +12,7 @@ description = "Vauxhall Agent Dashboard & Hooks"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "vauxhall/dashboard/ui/vendor/LICENSE.*"]
 authors = [
     {name = "Yiannis Papadopoulos", email = "2738325+ipapadop@users.noreply.github.com"},
 ]
@@ -85,7 +85,7 @@ test = [
 package = true
 
 [tool.setuptools.package-data]
-"vauxhall.dashboard" = ["ui/*", "ui/js/*"]
+"vauxhall.dashboard" = ["ui/*", "ui/js/*", "ui/vendor/*"]
 
 [tool.setuptools.packages.find]
 include = ["vauxhall*"]
@@ -152,8 +152,9 @@ reportPrivateImportUsage = "none"
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
-# The packaged tests download and install the dashboard's Qt dependencies, so
-# they run in their own CI job rather than on every suite run.
+# The packaged tests download and install the dashboard's Qt dependencies, or
+# need QtWebEngine's system libraries, so they run in their own CI job rather
+# than on every suite run.
 addopts = ["-m", "not packaged"]
 strict = true
 # In seconds for each test, so that a hang names the test instead of using up
@@ -165,7 +166,7 @@ filterwarnings = [
     "ignore:Enum value 'Qt.*' is marked as deprecated:DeprecationWarning",
 ]
 markers = [
-    "packaged: installs the built wheel and starts the dashboard it contains",
+    "packaged: starts the dashboard from the built wheel, or shows its page in QtWebEngine",
 ]
 
 [tool.codespell]

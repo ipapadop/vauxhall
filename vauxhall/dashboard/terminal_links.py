@@ -19,8 +19,8 @@ _REPLACED = frozenset({"clear", "resume"})
 # has resumed the same session.
 _LATE_SECONDS = 10
 
-# How many handles that no terminal has yet are remembered. Any publisher on the
-# broker can invent one.
+# How many handles that no terminal has yet are remembered, for their first card
+# and for a replaced one. Any publisher on the broker can invent one.
 EARLY_LIMIT = 100
 
 
@@ -127,7 +127,8 @@ class LinkTable:
                 self._released[linked.handle] = card, self._clock()
             elif isinstance(handle, str) and handle not in self._terminals:
                 # The registry hasn't been read yet, and may still name the card.
-                self._released.setdefault(handle, (card, self._clock()))
+                if len(self._released) < EARLY_LIMIT:
+                    self._released.setdefault(handle, (card, self._clock()))
                 if self._early.get(handle) == card:
                     del self._early[handle]
             return telemetry, linked

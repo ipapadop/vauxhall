@@ -854,9 +854,9 @@ def test_screen_replaces_a_missing_tmux(
     )
 
     async def visit() -> None:
-        """Watch, leave, and come back."""
-        for _ in range(2):
-            async with relay.attach(rows=30, cols=101) as client:
+        """Watch, leave, and come back in a terminal shorter than screen's 24 rows."""
+        for rows in (18, 30):
+            async with relay.attach(rows=rows, cols=101) as client:
                 await client.read_until(f"started in {name}, color unset".encode())
                 assert relay.control(client, controlling=True) is True
                 await client.ws.send_bytes(b"typed text\r")

@@ -106,7 +106,10 @@ def _agent_line(handle: str, program: str, session_type: SessionType) -> str:
     could mean the working directory. It starts with a space for a startup file
     that asks for one key, such as zsh's compinit, which would take the first
     letter of the command. Screen misreads 24-bit colors as text attributes, so
-    an agent there must not see the ``COLORTERM`` that promises them.
+    an agent there must not see the ``COLORTERM`` that promises them. For a
+    terminal with fewer rows than its own 24, Screen drops the top rows, even if
+    the others are empty, so the agent's first output starts in the bottom row.
+    One that clears the screen shows its top again only if it redraws on a resize.
 
     Args:
         handle: The session's handle, which the agent's hooks publish.
@@ -117,9 +120,12 @@ def _agent_line(handle: str, program: str, session_type: SessionType) -> str:
         The shell line.
     """
     variable = shlex.quote(f"VAUXHALL_TUNNEL_SESSION={handle}")
-    script = shlex.quote(f"exec {shlex.quote(program)}")
-    unset = "-u COLORTERM " if session_type is SessionType.SCREEN else ""
-    return f" env {unset}{variable} sh -c {script} && exit"
+    script = f"exec {shlex.quote(program)}"
+    unset = ""
+    if session_type is SessionType.SCREEN:
+        unset = "-u COLORTERM "
+        script = f"printf '\\033[99H'; {script}"
+    return f" env {unset}{variable} sh -c {shlex.quote(script)} && exit"
 
 
 async def _discard(

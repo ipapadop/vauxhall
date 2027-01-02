@@ -64,7 +64,7 @@ SHA-256 hash of the full path.
 | `error` | Fixed text: `Tool reported an error` or `API error: <error type>` | Fixed text, or `Bash failed (exit code <n>)` | Fixed text: `Tool reported an error` |
 | `duration` | Tool duration in seconds | Tool duration in seconds | Tool duration in seconds |
 | `tokens` | Not sent | Not sent | Token count reported by the model |
-| `tunnel_session` | The handle in `VAUXHALL_TUNNEL_SESSION`, only when that is set | Same | Same |
+| `tunnel_session` | The handle of the agent's terminal session, only when launched from the dashboard | Same | Same |
 | `end_reason` | Documented `SessionEnd` reason: `clear`, `resume`, `logout`, or `prompt_input_exit` | Not sent | Documented `SessionEnd` reason: `exit`, `clear`, `logout`, or `prompt_input_exit` |
 
 > [!WARNING]
@@ -120,9 +120,23 @@ prompt and command capture. Today you can:
   event content is included. **Clear** and **Clear Stale** remove the
   matching cards from this file too. See
   [configuration.md](configuration.md#remembered-view).
-- **Install directory**: The last directory chosen with **Install Hooks…** is
-  saved in `~/.config/vauxhall/dashboard_state.json`, so the picker opens
-  there next time. It is never published.
+- **Chosen directory**: The last directory chosen with **Install Hooks…** or
+  **New agent…** is saved in `~/.config/vauxhall/dashboard_state.json`, so the
+  picker opens there next time. It is never published.
+- **Launched agents**: For each agent started with **New agent…**, a
+  `~/.config/vauxhall/terminals-<hash>.json` file holds the session's handle,
+  directory, session name, agent, and the card's agent name and session ID. The
+  hash is of the machine ID and `TMUX_TMPDIR`. The dashboard removes the record
+  after the session ends.
+- **Terminals**: A terminal's output and your keystrokes pass between tmux
+  or GNU Screen and the dashboard's window over `127.0.0.1`. Each connection needs a one-time
+  token that only the dashboard's own page gets. Vauxhall doesn't store, log,
+  or publish them. tmux or Screen keeps recent output in memory while the session runs,
+  and the agent keeps its own records. The agent's hooks publish what you type
+  as prompts, like any other prompt.
+- **Terminals and the broker**: Anyone who can publish to the broker can move
+  a launched agent's terminal to another card, but can't read it or type into
+  it; see [integrations.md](integrations.md#telemetry-schema).
 - **Broker**: Hooks publish at QoS 1 without the retain flag, and the dashboard
   connects with a clean session, so the broker doesn't keep telemetry for
   later subscribers. Check your broker's own logging and persistence

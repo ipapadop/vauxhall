@@ -8,7 +8,7 @@ import { checkStaleness } from '../../../vauxhall/dashboard/ui/js/grid.js';
 import { agentKey, agents, isPlaceholder, snapshotAgents } from '../../../vauxhall/dashboard/ui/js/state.js';
 import { createTerminals } from '../../../vauxhall/dashboard/ui/js/terminals.js';
 
-import { bootDashboard, event as codexEvent, makeFleet, settle } from './helpers.js';
+import { bootDashboard, bootTerminals, event as codexEvent, makeFleet, settle } from './helpers.js';
 
 const CARD = { agent: 'Claude Code', session_id: 's1' };
 const KEY = agentKey(CARD);
@@ -230,19 +230,17 @@ test('an evicted linked card leaves a placeholder until its next event', (t) => 
  */
 async function boot(t, list, overrides = {}) {
     const requested = [];
-    const page = await bootDashboard(t, {
-        get_terminals: async () => JSON.stringify({ unavailable: null, terminals: list }),
+    const page = await bootTerminals(t, list, {
         open_terminal: (handle) => {
             requested.push(handle);
             return new Promise(() => {});
         },
         ...overrides,
     });
-    await settle();
-    const byId = (id) => page.document.getElementById(id);
+    const byId = page.$;
     return {
         ...page, requested, byId,
-        isOpen: () => byId('history-modal').hasAttribute('open'),
+        isOpen: () => page.isOpen('history-modal'),
         tab: () => (byId('modal-terminal-tab').getAttribute('aria-selected') === 'true' ? 'Terminal' : 'Timeline'),
         async attached() {
             while (!requested.length) await settle();

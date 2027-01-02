@@ -168,6 +168,90 @@ dropped; the agent is never blocked. See the known gaps for each agent in
 [integrations.md](integrations.md), for example that Claude Code has no
 interrupt event.
 
+## Launched agents and terminals
+
+**New agent… says `Terminals need …`.** Launching agents works only on Linux.
+Install what the message names with your package manager: tmux 2.1 or newer, or
+GNU Screen, and `pgrep` and `pkill`. The diavlos package comes with the
+dashboard on Python 3.11 to 3.13; reinstall Vauxhall if it is missing. Restart
+the dashboard afterwards.
+
+**Every launch fails with `server exited unexpectedly` or `can't find
+session`.** Your tmux configuration probably sets `destroy-unattached` or `exit-unattached`.
+A launched session starts with no terminal attached, so either option ends it
+before the agent starts. Remove the option from `~/.tmux.conf`, and turn it off
+in a tmux server that already runs:
+
+```bash
+tmux set-option -g destroy-unattached off
+tmux set-option -g exit-unattached off
+```
+
+**The terminal shows `claude: not found`**, or the same for another agent. The
+program isn't on the `PATH` of the shell in the terminal. A tmux server that was
+already running keeps the environment it started with. Fix the `PATH` in your
+shell's startup file, then end the session and launch again. An agent that you
+start by hand in that terminal doesn't get linked to the card.
+
+**The card keeps saying `No telemetry yet`.** Open its terminal: the agent may
+be asking to trust the directory or its hooks. If the agent also has a second
+card, without a `>_` button, an older version of Vauxhall installed its hooks,
+which don't report the terminal: reinstall them with **Install Hooks…** and
+restart the agent. Otherwise its hooks aren't installed there, or can't reach
+the broker: launched agents don't get the dashboard's `VAUXHALL_MQTT_*`
+variables, so use `~/.config/vauxhall/vauxhall_hooks.json`.
+
+**A card has no `>_` button.** Only agents started with **New agent…** have a
+terminal. For a launched agent:
+
+- If a `No telemetry yet` card stays beside this one, see the previous entry.
+- If this card continues a launched agent's session, look for the button on
+  that agent's earlier card: it stays there after a new conversation in Codex,
+  and after a `/clear` while the dashboard was closed.
+- If you resumed a session in a second launched terminal, its card keeps the
+  first terminal while that one runs. Open the second from its own
+  `No telemetry yet` card.
+
+**The terminal says `The terminal has closed`.** The connection ended, for
+example with the detach key of tmux or Screen, but the agent may still run. Click
+**Reconnect**. A Screen session allows one terminal at a time, so detach it
+first where else you attached it.
+
+**A launch fails with `invalid UTF-8 was detected`.** The path of the directory
+isn't valid UTF-8, and tmux can't start there on systems with the uutils
+`timeout`, such as Ubuntu 26.04
+([ipapadop/diavlos#92](https://github.com/ipapadop/diavlos/issues/92)). Use
+another directory.
+
+**A running agent disappeared from the dashboard.** The agent still runs in
+each of these cases.
+
+*Its name is on the denylist.* The dashboard then hides its terminals and
+doesn't open, control, or end them. Remove the name under **Denylisted Agents**
+in the settings dialog, and its terminals return.
+
+*`TMUX_TMPDIR` changed.* The dashboard shows only sessions launched with its
+present value. Start it with the earlier value, and they return.
+
+*You renamed its session*, for example with the prefix key and `$` in tmux. The
+dashboard finds a session by its name, so it took the agent for ended and
+removed its record. Renaming the session back doesn't restore it. Use tmux
+itself: find the session with
+`tmux list-sessions`, then `tmux attach -t <name>` or
+`tmux kill-session -t <name>`.
+
+*The tmux server's socket was deleted or unreachable*, even for a few seconds.
+The record is gone here too, so use the same tmux commands; the session is
+named `vauxhall-<agent>-<id>`. If the socket file was deleted, tmux can't be
+reached until its server gets the `SIGUSR1` signal, which makes it create the
+file again. These commands signal only your own tmux servers:
+
+```bash
+tmux list-sessions   # fails, but creates the socket's directory if it is missing
+pkill -USR1 -u "$(id -u)" -x 'tmux: server'
+tmux list-sessions
+```
+
 ## Trust and permission prompts
 
 - **Claude Code** reads hooks from `.claude/settings.local.json` at startup.

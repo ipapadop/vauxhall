@@ -23,6 +23,8 @@ export function initIPC(callbacks) {
         if (callbacks.onInstallOutput) pyloidEvent.listen('install-output', callbacks.onInstallOutput);
         if (callbacks.onInstallDone) pyloidEvent.listen('install-done', callbacks.onInstallDone);
         if (callbacks.onTerminalsChanged) pyloidEvent.listen('terminals-changed', callbacks.onTerminalsChanged);
+        if (callbacks.onLaunchDone) pyloidEvent.listen('launch-done', callbacks.onLaunchDone);
+        if (callbacks.onEndDone) pyloidEvent.listen('end-done', callbacks.onEndDone);
     }
 
     if (!dashboardIpc) {
@@ -37,4 +39,19 @@ export function initIPC(callbacks) {
         console.error("IPC Health Check Failed:", err);
         callbacks.onError?.("IPC Connection Failed");
     });
+}
+
+/**
+ * Sends a request to the bridge.
+ * @param {() => Promise<string>} send - Calls the bridge.
+ * @param {string} failure - The error to show when the call itself fails.
+ * @returns {Promise<{ok: boolean, error?: string}>} The reply.
+ */
+export async function request(send, failure) {
+    try {
+        return JSON.parse(await send());
+    } catch (err) {
+        console.error(`${failure}:`, err);
+        return { ok: false, error: failure };
+    }
 }

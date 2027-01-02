@@ -152,8 +152,18 @@ def test_attach_and_hangup_leave_the_session_running(host: TerminalHost) -> None
     assert host.status(handle) is SessionStatus.ACTIVE
 
 
-def test_attach_reads_no_value_as_an_option(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("registry", "reason"),
+    [
+        ('{"sessions": {}}', "No session has the handle '-h'"),
+        ("not JSON", "-r is not a JSON file"),
+    ],
+)
+def test_attach_reads_no_value_as_an_option(
+    tmp_path: Path, registry: str, reason: str
+) -> None:
     """A registry path and a handle may start with "-"."""
+    (tmp_path / "-r").write_text(registry, encoding="utf-8")
     controller, terminal = pty.openpty()
     try:
         client = subprocess.Popen(
@@ -172,8 +182,7 @@ def test_attach_reads_no_value_as_an_option(tmp_path: Path) -> None:
         os.close(terminal)
 
     assert client.returncode == 1
-    assert "No session has the handle '-h'" in error
-    assert (tmp_path / "-r.lock").exists()
+    assert reason in error
 
 
 def test_attach_reports_a_missing_terminal(tmp_path: Path) -> None:
@@ -191,12 +200,18 @@ def test_attach_reports_a_missing_terminal(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", [b"a#(touch x);$(touch y)", b"-a'b\"\n\xff"], ids=["commands", "bytes"]
+    "name",
+    [b"a#(touch x);$(touch y)", b"-a'b\"\n", b"\xff"],
+    ids=["commands", "quotes", "bytes"],
 )
 def test_a_directory_with_shell_syntax_is_not_run(
     host: TerminalHost, name: bytes
 ) -> None:
     """Neither the shell nor tmux expands the working directory."""
+    timeout = shutil.which("timeout") or "timeout"
+    version = subprocess.run([timeout, "--version"], capture_output=True, check=False)
+    if name == b"\xff" and b"uutils" in version.stdout:
+        pytest.skip("the timeout of uutils, which diavlos runs, needs UTF-8 arguments")
     seen = host.root / "seen"
     host.agent(f"pwd > {seen}.tmp; mv {seen}.tmp {seen}; exec cat")
     workspace = host.root / os.fsdecode(name)
@@ -235,14 +250,14 @@ def test_a_failed_start_leaves_no_session(
 def test_a_session_that_cannot_be_ended_is_named(
     host: TerminalHost, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The error names a tmux session that may still run."""
+    """The error names a session that may still run."""
     host.fail_tmux("send-keys|kill-session")
 
     assert main(["create", str(host.registry), "claude", str(host.root)]) == 1
 
     error = capsys.readouterr().err
     name = host.tmux("list-sessions", "-F", "#{session_name}")
-    assert f"tmux session {name} may still run" in error
+    assert f"(session {name} may still run" in error
     assert len(error.splitlines()) == 1
 
 
@@ -281,8 +296,8 @@ def test_an_interrupted_create_names_a_session_it_cannot_end(
 
     name = host.tmux("list-sessions", "-F", "#{session_name}")
     assert status == 1
-    assert error.startswith("Interrupted while creating the session (tmux session ")
-    assert f"tmux session {name} may still run" in error
+    assert error.startswith("Interrupted while creating the session (session ")
+    assert f"(session {name} may still run" in error
     assert len(error.splitlines()) == 1
 
 
@@ -291,14 +306,15 @@ def test_an_interrupted_cleanup_names_the_session(host: TerminalHost) -> None:
     sending = f"{shlex.quote(str(host.root))}/sending"
     host.fail_tmux(
         "send-keys|kill-session",
-        f'[ "$1" = send-keys ] || [ -e {sending} ] || {{ touch {sending}; sleep 2; }}',
+        f'[ "$1" != kill-session ] || [ -e {sending} ]'
+        f" || {{ touch {sending}; sleep 2; }}",
     )
 
     status, error = _interrupt_create(host)
 
     name = host.tmux("list-sessions", "-F", "#{session_name}")
     assert status == 1
-    assert f"tmux session {name} may still run" in error
+    assert f"(session {name} may still run" in error
     assert len(error.splitlines()) == 1
 
 

@@ -389,7 +389,7 @@ def test_wheel_exposes_complete_package_metadata(tmp_path: Path) -> None:
         in requirements
     )
     assert (
-        'diavlos<0.2,>=0.1.0; (sys_platform == "linux" and python_version < "3.14")'
+        'diavlos<0.3,>=0.2.0; (sys_platform == "linux" and python_version < "3.14")'
         ' and extra == "dashboard"' in requirements
     )
 

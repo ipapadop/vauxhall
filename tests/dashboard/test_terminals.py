@@ -29,7 +29,8 @@ class UnavailableTerminals(Terminals):
     [
         ("darwin", set(), None, "Terminals need Linux"),
         ("win32", set(), None, "Terminals need Linux"),
-        ("linux", set(), None, "Terminals need tmux"),
+        ("linux", set(), None, "Terminals need tmux or screen"),
+        ("linux", TOOLS - {"tmux"} | {"screen"}, object(), None),
         ("linux", {"tmux"}, None, "Terminals need pgrep and pkill"),
         ("linux", TOOLS - {"pkill"}, None, "Terminals need pgrep and pkill"),
         ("linux", TOOLS, None, "Terminals need the diavlos package"),

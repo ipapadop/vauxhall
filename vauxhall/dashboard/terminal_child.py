@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Yiannis Papadopoulos <2738325+ipapadop@users.noreply.github.com>
 # SPDX-License-Identifier: MIT
 
-"""Create diavlos tmux sessions for agents, and attach a terminal to them.
+"""Create diavlos sessions for agents, and attach a terminal to them.
 
 The dashboard is a multithreaded Qt process, so it runs this module as a child
 process, started with ``terminals.child_environment``:
@@ -40,9 +40,11 @@ from diavlos.cli import RegistryFile
 from diavlos.cli import main as diavlos_cli
 from diavlos.command import Command
 
+from vauxhall.dashboard.terminals import multiplexer
+
 PROGRAMS: dict[str, str] = {"claude": "claude", "codex": "codex", "gemini": "gemini"}
 
-# A creation can outlive the dashboard, and holds the registry lock. This is more
+# A creation can outlive the dashboard, and holds its session's lock. This is more
 # than the dashboard's own limits together (``terminals.Timing``).
 CREATE_LIMIT_SECONDS = 120
 
@@ -95,7 +97,7 @@ def attach_argv(registry: Path, handle: str) -> list[str]:
     return [*_COMMAND, "attach", str(registry), handle]
 
 
-def _agent_line(handle: str, program: str) -> str:
+def _agent_line(handle: str, program: str, session_type: SessionType) -> str:
     """Return the line that starts an agent from the user's shell.
 
     The line is valid in bash, zsh, and fish. The shell exits only after the
@@ -103,18 +105,21 @@ def _agent_line(handle: str, program: str) -> str:
     program as "not found", unlike ``env``, whose "No such file or directory"
     could mean the working directory. It starts with a space for a startup file
     that asks for one key, such as zsh's compinit, which would take the first
-    letter of the command.
+    letter of the command. Screen misreads 24-bit colors as text attributes, so
+    an agent there must not see the ``COLORTERM`` that promises them.
 
     Args:
         handle: The session's handle, which the agent's hooks publish.
         program: The agent's program.
+        session_type: The type of the session.
 
     Returns:
         The shell line.
     """
     variable = shlex.quote(f"VAUXHALL_TUNNEL_SESSION={handle}")
     script = shlex.quote(f"exec {shlex.quote(program)}")
-    return f" env {variable} sh -c {script} && exit"
+    unset = "-u COLORTERM " if session_type is SessionType.SCREEN else ""
+    return f" env {unset}{variable} sh -c {script} && exit"
 
 
 async def _discard(
@@ -123,9 +128,9 @@ async def _discard(
     """End what a failed creation left behind.
 
     Args:
-        diavlos: The entry point, whose registry is locked.
+        diavlos: The entry point, which holds the lock of the sessions.
         handles: The handles that the creation recorded and didn't release.
-        name: The name of the tmux session.
+        name: The name of the session in tmux or screen.
         error: The failure, which gets a note about a session left running.
     """
     for handle in handles:
@@ -136,12 +141,14 @@ async def _discard(
         except (Exception, asyncio.CancelledError):
             # diavlos records a cleanup before it starts, so it ends nothing
             # when the registry can't be written, such as on a full disk.
-            kill = shlex.join(["tmux", "kill-session", "-t", f"={name}"])
+            record = diavlos.registry.get_session(handle)
+            unsaved = SessionRegistry({"sessions": {handle: record}})
+            in_memory = Diavlos(diavlos.transport, diavlos.factory, unsaved)
             try:
-                await diavlos.transport.run(kill)
+                await in_memory.terminate_session(handle)
             except (Exception, asyncio.CancelledError) as exc:
                 reason = str(exc) or "interrupted"
-                error.add_note(f"(tmux session {name} may still run: {reason})")
+                error.add_note(f"(session {name} may still run: {reason})")
 
 
 def _check_request(agent: str, directory: Path) -> None:
@@ -157,14 +164,14 @@ def _check_request(agent: str, directory: Path) -> None:
     if agent not in PROGRAMS:
         msg = f"Unknown agent {agent!r}"
         raise ValueError(msg)
-    # diavlos would start the session in the home directory instead.
+    # diavlos checks it too, but its error shows a shell command.
     if not directory.is_dir() or not os.access(directory, os.X_OK):
         msg = f"Can't open the directory {str(directory)!r}"
         raise ValueError(msg)
 
 
 async def _create(registry: Path, agent: str, directory: Path) -> str:
-    """Create a tmux session and start an agent in it.
+    """Create a session and start an agent in it.
 
     Args:
         registry: The diavlos registry file.
@@ -174,20 +181,24 @@ async def _create(registry: Path, agent: str, directory: Path) -> str:
     Returns:
         The session's handle.
     """
+    session_type = SessionType(multiplexer() or "tmux")
     name = f"vauxhall-{agent}-{secrets.token_hex(4)}"
-    async with RegistryFile(registry).locked() as sessions:
+    async with RegistryFile(registry).new_session() as sessions:
         existing = _handles(sessions)
         diavlos = Diavlos(LocalTransport(), SessionFactory(), sessions)
         try:
             session = await diavlos.create_session(
-                SessionType.TMUX,
+                session_type,
                 session_name=name,
                 workspace=str(directory),
                 user_data={"agent": agent, "card": None},
             )
             with session:
-                await session.run_cmd(_agent_line(session.handle_id, PROGRAMS[agent]))
-                return session.handle_id
+                handle = session.handle_id
+                await session.run_cmd(
+                    _agent_line(handle, PROGRAMS[agent], session_type)
+                )
+                return handle
         except BaseException as exc:
             await _discard(diavlos, _handles(sessions) - existing, name, exc)
             raise

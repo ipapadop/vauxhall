@@ -460,9 +460,9 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   after `SHUTDOWN_CLOSE_SECONDS`; the next install recovers its venv.
   `hook_install` imports no Pyloid, so its tests run on Python 3.14.
 - **Terminals**: `terminals.Terminals` runs every request on one daemon
-  thread, because the diavlos registry lock and child processes can block; the
+  thread, because the diavlos locks and child processes can block; the
   UI thread only queues work. After each request, and every 5 idle seconds, it
-  reads the registry without the lock and posts `terminals-found`, before the
+  reads the registry without a lock and posts `terminals-found`, before the
   request's `launch-done` or `end-done`. The registry is Vauxhall's own, not
   that of `diavlos-cli`, so every session in it is a launched one. It is the
   only store: a record's `user_data` holds the `agent` and the linked `card`.
@@ -470,14 +470,24 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   machine ID and `TMUX_TMPDIR` (`registry_path`), because a session launched from
   another place would look ended from here. When idle, the worker releases
   sessions that ended, ends those of killed creations, and retries ends that
-  failed. diavlos reports a session as
+  failed. It skips a session that another process has, such as a creation that
+  outlived its dashboard. diavlos reports a session as
   ended when the tmux socket can't be reached, or when the user renamed the tmux
-  session, which it finds by name, so the record then goes while the agent keeps
-  running. The fix belongs in diavlos. `terminals.py` imports
+  session, which it finds by name, so `release` passes `kill_children=False`:
+  the record goes, but the agent keeps running. The fix belongs in diavlos
+  (ipapadop/diavlos#90). An end waits up to 5 seconds for an attachment that is starting. `save_card`
+  takes no lock, because `FileSessionRegistry` merges a change of `user_data`.
+  `terminals.py` imports
   `terminal_sessions` and `terminal_child`, which need diavlos, only inside
   functions, so the dashboard starts without it; `unavailable_reason` checks for
-  Linux, tmux, `pgrep` and `pkill`, and diavlos. diavlos itself refuses to create a session with tmux
-  older than 2.1.
+  Linux, tmux or screen, `pgrep` and `pkill`, and diavlos. diavlos itself
+  refuses to create a session with tmux older than 2.1.
+- **tmux or screen**: `terminals.multiplexer` picks tmux, or GNU Screen without
+  it. diavlos's `create_auto_session` isn't used: it may pick dtach, which
+  shows an empty screen to a terminal that attaches again (ipapadop/diavlos#91),
+  as the tab does each time it opens, and it names sessions `diavlos-…`. In screen, an agent doesn't
+  get `COLORTERM`, because screen misreads 24-bit colors, and only one terminal
+  can attach at a time, so a user who attached elsewhere keeps the tab out.
 - **Terminal child**: `terminal_child` runs as its own process, because the
   dashboard is a multithreaded Qt process. `child_environment` drops
   `VAUXHALL_*`, which can hold the MQTT password, Pyloid's Qt variables,
@@ -489,7 +499,7 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   SIGKILL only 20 seconds later, because a kill can leave a session behind.
   Shutdown sends the SIGINT too, but no SIGKILL: the child finishes its cleanup
   after the dashboard has exited, and ends itself with SIGALRM after
-  `CREATE_LIMIT_SECONDS`, so that a hung one doesn't keep the registry lock.
+  `CREATE_LIMIT_SECONDS`, so that a hung one doesn't keep its session's lock.
 - **Terminal links**: `LinkTable`, used only on the UI thread, links a terminal
   to the first card that reports its handle and its agent. The link moves only
   after that card's session ends with `clear` or `resume`, since an agent

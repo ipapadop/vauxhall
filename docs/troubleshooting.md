@@ -204,9 +204,7 @@ variables, so use `~/.config/vauxhall/vauxhall_hooks.json`.
 **A card has no `>_` button.** Only agents started with **New agent…** have a
 terminal. For a launched agent:
 
-- If a `No telemetry yet` card stays beside this one, an older version of
-  Vauxhall installed the agent's hooks. Reinstall them with **Install Hooks…**
-  and restart the agent.
+- If a `No telemetry yet` card stays beside this one, see the previous entry.
 - If this card continues a launched agent's session, look for the button on
   that agent's earlier card: it stays there after a new conversation in Codex,
   and after a `/clear` while the dashboard was closed.

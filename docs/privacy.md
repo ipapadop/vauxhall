@@ -135,10 +135,8 @@ prompt and command capture. Today you can:
   and the agent keeps its own records. The agent's hooks publish what you type
   as prompts, like any other prompt.
 - **Terminals and the broker**: Anyone who can publish to the broker can move
-  a launched agent's terminal to a card of their choice, but can't type into
-  an agent or read its terminal. The **Terminal** tab and the **End agent…**
-  dialog name the real agent from the dashboard's own record; see
-  [integrations.md](integrations.md#telemetry-schema).
+  a launched agent's terminal to another card, but can't read it or type into
+  it; see [integrations.md](integrations.md#telemetry-schema).
 - **Broker**: Hooks publish at QoS 1 without the retain flag, and the dashboard
   connects with a clean session, so the broker doesn't keep telemetry for
   later subscribers. Check your broker's own logging and persistence

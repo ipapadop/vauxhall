@@ -108,7 +108,8 @@ def _agent_line(handle: str, program: str, session_type: SessionType) -> str:
     letter of the command. Screen misreads 24-bit colors as text attributes, so
     an agent there must not see the ``COLORTERM`` that promises them. For a
     terminal with fewer rows than its own 24, Screen drops the top rows, even if
-    the others are empty, so the agent's output starts in the bottom row.
+    the others are empty, so the agent's first output starts in the bottom row.
+    One that clears the screen shows its top again only if it redraws on a resize.
 
     Args:
         handle: The session's handle, which the agent's hooks publish.

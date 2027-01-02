@@ -533,8 +533,10 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   shows an empty screen to a terminal that attaches again (ipapadop/diavlos#91),
   as the tab does each time it opens, and it names sessions `diavlos-…`. In
   screen, an agent doesn't get `COLORTERM`, because screen misreads 24-bit
-  colors. Its output starts in the bottom row, because screen drops the top rows
-  for a terminal shorter than 24 rows, as the tab usually is. Only one terminal
+  colors. Its first output starts in the bottom row, because screen drops the top
+  rows for a terminal shorter than 24 rows, as the tab usually is. One that
+  clears the screen shows its top again only if it redraws on a resize, as
+  full-screen programs usually do. Only one terminal
   can attach at a time, so a user who attached elsewhere keeps the tab out.
 - **Terminal child**: `terminal_child` runs as its own process, because the
   dashboard is a multithreaded Qt process. `child_environment` drops

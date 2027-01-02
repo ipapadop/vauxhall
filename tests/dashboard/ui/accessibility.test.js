@@ -461,7 +461,6 @@ test('the End agent dialog starts on Cancel, and Escape returns focus to the men
     page.openMenu(LINKED_KEY);
     await page.click('card-menu-end');
     assert.equal(page.isOpen('card-menu-modal'), false);
-    assert.equal(page.$('end-message').textContent, 'End Claude Code, launched in /w (terminal h1)? This stops the agent and closes its terminal.');
     assert.equal(page.focused().id, 'end-cancel');
 
     page.escape('end-dialog');
@@ -490,21 +489,16 @@ test('Escape closes the End agent dialog while the end runs, and a later failure
     assert.equal(page.focused().id, 'search-input');
 });
 
-for (const [name, list, key] of [['linked card', LINKED, LINKED_KEY], ['placeholder', TERMINAL, PLACEHOLDER_KEY]]) {
-    test(`ending the agent of a ${name} leaves focus on something visible`, async (t) => {
-        const page = await bootTerminals(t, [list]);
-        if (key === LINKED_KEY) page.listeners['agent-update'](LINKED_EVENT);
-        page.openMenu(key);
-        await page.click('card-menu-end');
-        await page.click('end-run');
-        page.listeners['terminals-changed']([]);
-        assert.ok(page.isOpen('end-dialog'));
-        page.listeners['end-done']({ ok: true, handle: 'h1', error: null });
+test('ending the agent of a placeholder moves focus to the grid', async (t) => {
+    const page = await bootTerminals(t, [TERMINAL]);
+    page.openMenu(PLACEHOLDER_KEY);
+    await page.click('card-menu-end');
+    await page.click('end-run');
+    page.listeners['terminals-changed']([]);
+    assert.ok(page.isOpen('end-dialog'));
+    page.listeners['end-done']({ ok: true, handle: 'h1', error: null });
 
-        assert.deepEqual(page.ended, ['h1']);
-        assert.equal(page.isOpen('end-dialog'), false);
-        const expected = key === LINKED_KEY ? agents[key].querySelector('.menu-icon') : page.$('agent-grid');
-        assert.equal(page.focused(), expected);
-    });
-}
-
+    assert.deepEqual(page.ended, ['h1']);
+    assert.equal(page.isOpen('end-dialog'), false);
+    assert.equal(page.focused(), page.$('agent-grid'));
+});

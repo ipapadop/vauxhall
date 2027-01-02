@@ -8,7 +8,7 @@
  * @description The Install Hooks dialog: pick a directory, choose its agents, and follow the installer's log.
  */
 
-import { closeDialog, openDialog } from './dialog.js';
+import { closeDialog, isOpen, openDialog } from './dialog.js';
 import { element } from './dom.js';
 import { request } from './ipc.js';
 
@@ -162,7 +162,7 @@ export function initInstall(ipc, { notify }) {
                     console.error('Failed to detect agents:', err);
                 }
             }
-            if (dialog.open || dialog.hasAttribute('open')) close.focus();
+            if (isOpen(dialog)) close.focus();
         },
     };
 }

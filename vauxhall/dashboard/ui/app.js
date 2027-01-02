@@ -141,11 +141,11 @@ async function init() {
 
     const end = initEnd(window.ipc?.DashboardIPC, {
         restoreFocus: (opener) => focusTarget(opener).focus?.(),
-        isListed: (handle) => terminals.keyFor(handle) !== undefined,
+        isListed: (handle) => Boolean(terminals.get(handle)),
         notify: statusLine.notify,
     });
     const menuEnd = document.getElementById('card-menu-end');
-    menuEnd?.addEventListener('click', () => {
+    menuEnd.addEventListener('click', () => {
         const { key, opener } = menuTarget;
         const terminal = terminals.get(terminals.handleFor(key));
         if (!terminal) return;
@@ -156,7 +156,6 @@ async function init() {
     const refreshMenu = () => {
         // No event would bring a hidden placeholder back.
         document.getElementById('card-menu-hide').hidden = isPlaceholder(agents[menuTarget.key]);
-        if (!menuEnd) return;
         const hidden = !terminals.handleFor(menuTarget.key);
         if (hidden && document.activeElement === menuEnd) document.getElementById('card-menu-close').focus();
         menuEnd.hidden = hidden;
@@ -186,7 +185,7 @@ async function init() {
 
     // Opens the pane on a terminal's tab, from its card or once it is launched.
     // Returns whether the terminal has a card to open.
-    const openTerminal = (handle, opener = null) => {
+    const openTerminal = (handle, opener) => {
         const key = terminals.keyFor(handle);
         if (!agents[key]) return false;
         historyTarget.key = key;

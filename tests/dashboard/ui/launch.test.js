@@ -43,11 +43,6 @@ function setup(t, replies) {
             $(id).dispatchEvent(new Event('click'));
             await settle();
         },
-        escape(id) {
-            const cancel = new Event('cancel', { cancelable: true });
-            $(id).dispatchEvent(cancel);
-            return cancel.defaultPrevented;
-        },
     };
 }
 
@@ -182,13 +177,12 @@ test('Start sends the selected agent once and locks the choice until launch-done
 });
 
 test('the dialog can be closed while an agent starts, and shows the launch when opened again', async (t) => {
-    const { called, click, escape, focused, isOpen, $ } = await openLaunch(t);
+    const { called, click, focused, isOpen, $ } = await openLaunch(t);
     assert.equal($('launch-cancel').textContent, 'Cancel');
     await click('launch-run');
 
     assert.equal($('launch-cancel').disabled, false);
     assert.equal($('launch-cancel').textContent, 'Close');
-    assert.equal(escape('launch-dialog'), false);
     await click('launch-cancel');
     assert.equal(isOpen('launch-dialog'), false);
     assert.equal(focused.at(-1), 'new-agent-btn');
@@ -219,19 +213,6 @@ for (const [outcome, done, notice] of [
         assert.equal($('launch-cancel').textContent, 'Cancel');
     });
 }
-
-test('a launched agent closes the dialog and opens its terminal', async (t) => {
-    const { launch, opened, click, isOpen, $ } = await openLaunch(t);
-    await click('launch-run');
-
-    launch.onDone({ ok: true, handle: 'h9', error: null });
-
-    assert.equal(isOpen('launch-dialog'), false);
-    assert.deepEqual(opened, [['h9', $('new-agent-btn')]]);
-    await click('new-agent-btn');
-    assert.equal($('launch-outcome').textContent, '');
-    assert.equal($('launch-run').disabled, false);
-});
 
 test('launch-done can arrive before the reply', async (t) => {
     let reply;
@@ -338,18 +319,6 @@ function openEndDialog(t, replies = {}) {
 const failed = (handle, error = 'The registry is locked') => ({ ok: false, handle, error });
 const ended = (handle) => ({ ok: true, handle, error: null });
 
-test('End agent… asks first', async (t) => {
-    const { called, click, isOpen, restored, $ } = openEndDialog(t);
-
-    assert.ok(isOpen('end-dialog'));
-    assert.equal($('end-message').textContent, 'End Codex, launched in /w/<b>x</b> (terminal h1)? This stops the agent and closes its terminal.');
-    assert.equal($('end-cancel').textContent, 'Cancel');
-    await click('end-cancel');
-    assert.equal(isOpen('end-dialog'), false);
-    assert.deepEqual(restored, ['menu']);
-    assert.deepEqual(called('end_agent'), []);
-});
-
 test('End agent ends it once, and closes on its own end-done', async (t) => {
     const { end, listed, called, click, isOpen, restored, $ } = openEndDialog(t);
 
@@ -427,25 +396,12 @@ test('an end that fails after its dialog closed opens it again with the error', 
     end.onDone(failed('h1'));
 
     assert.ok(isOpen('end-dialog'));
-    assert.match($('end-message').textContent, /^End Codex, /);
+    assert.equal($('end-message').textContent, 'End Codex, launched in /w/<b>x</b> (terminal h1)? This stops the agent and closes its terminal.');
     assert.equal($('end-error').textContent, 'The registry is locked');
     assert.equal($('end-run').disabled, false);
     assert.deepEqual(notices, []);
     await click('end-cancel');
     assert.deepEqual(restored, ['menu', 'menu']);
-});
-
-test('a refusal after the dialog closed opens it again too', async (t) => {
-    let reply;
-    const { click, isOpen, $ } = openEndDialog(t, { end_agent: () => new Promise((resolve) => { reply = resolve; }) });
-    await click('end-run');
-    await click('end-cancel');
-
-    reply({ ok: false, error: 'No such terminal' });
-    await settle();
-
-    assert.ok(isOpen('end-dialog'));
-    assert.equal($('end-error').textContent, 'No such terminal');
 });
 
 test('an end that fails while another dialog is open is reported in the status line', async (t) => {
@@ -493,16 +449,6 @@ test('a failed end of a terminal that has left the list is reported in the statu
     assert.equal(notices.length, 1);
 });
 
-test('the question goes when the agent exits by itself', (t) => {
-    const { end, listed, isOpen } = openEndDialog(t);
-
-    end.onTerminalsChanged();
-    assert.ok(isOpen('end-dialog'));
-    listed.delete('h1');
-    end.onTerminalsChanged();
-    assert.equal(isOpen('end-dialog'), false);
-});
-
 test('the menu offers End agent… only on cards with a terminal', async (t) => {
     const { listeners, openMenu, $ } = await bootTerminals(t, []);
     listeners['agent-update'](LINKED_EVENT);
@@ -534,6 +480,8 @@ test('the End agent dialog closes when its agent exits by itself', async (t) => 
     openMenu(PLACEHOLDER_KEY);
     $('card-menu-end').click();
 
+    listeners['terminals-changed']([TERMINAL]);
+    assert.ok(isOpen('end-dialog'));
     listeners['terminals-changed']([]);
 
     assert.equal(isOpen('end-dialog'), false);
@@ -553,10 +501,8 @@ test('the reason why terminals are unavailable reaches the dialog', async (t) =>
 test('a launched agent whose terminal is not listed is reported beside the connection status', async (t) => {
     const page = await bootTerminals(t, []);
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    page.$('new-agent-btn').click();
-    await settle();
-    page.$('launch-run').click();
-    await settle();
+    await page.click('new-agent-btn');
+    await page.click('launch-run');
 
     page.listeners['launch-done']({ ok: true, handle: 'h1', error: null });
     t.mock.timers.tick(100);

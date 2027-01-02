@@ -46,6 +46,16 @@ export function closeDialog(dialog) {
 export const isOpen = (dialog) => dialog.hasAttribute('open');
 
 /**
+ * Calls a handler when a dialog has closed. The browser queues the event, so
+ * the dialog may be open again by then; the handler isn't called in that case.
+ * @param {HTMLDialogElement} dialog - The dialog.
+ * @param {() => void} handler - Called once the dialog has closed.
+ */
+export function onClosed(dialog, handler) {
+    dialog.addEventListener('close', () => { if (!isOpen(dialog)) handler(); });
+}
+
+/**
  * Returns whether any of the page's dialogs is open.
  * @returns {boolean} Whether one is open.
  */

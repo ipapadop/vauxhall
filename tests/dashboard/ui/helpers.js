@@ -131,7 +131,7 @@ export const PLACEHOLDER_KEY = 'terminal:h1';
  * @param {Document} document - The dashboard document.
  * @returns {() => HTMLElement} Returns the element focused last.
  */
-export function trackFocus(t, document) {
+function trackFocus(t, document) {
     let active = document.body;
     let owner = document.createElement('button');
     while (!Object.hasOwn(owner, 'focus')) owner = Object.getPrototypeOf(owner);

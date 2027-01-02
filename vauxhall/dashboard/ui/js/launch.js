@@ -8,7 +8,7 @@
  * @description The New agent and End agent dialogs.
  */
 
-import { closeDialog, isAnyDialogOpen, isOpen, openDialog } from './dialog.js';
+import { closeDialog, isAnyDialogOpen, isOpen, onClosed, openDialog } from './dialog.js';
 import { element } from './dom.js';
 import { request } from './ipc.js';
 import { describeTerminal } from './terminals.js';
@@ -66,6 +66,7 @@ export function initLaunch(ipc, { openTerminal, notify }) {
         for (const radio of radios()) radio.disabled = Boolean(running);
         run.disabled = Boolean(running || unavailable || !selected());
         cancel.textContent = running ? 'Close' : 'Cancel';
+        outcome.textContent = running ? `Starting ${running.name}…` : '';
     };
 
     const renderAgents = () => {
@@ -89,19 +90,17 @@ export function initLaunch(ipc, { openTerminal, notify }) {
     /**
      * Ends the wait for a launch. Its outcome goes to the status line once the
      * user has closed the dialog.
-     * @param {string | null} failure - Why the agent didn't start, or `null`.
-     * @param {string | null} [handle] - The new terminal's handle.
+     * @param {{ok: boolean, handle?: string, error?: string}} result - The outcome.
      */
-    const finish = (failure, handle = null) => {
+    const finish = ({ ok, handle, error: failure }) => {
         const { name, path } = running;
         running = null;
-        outcome.textContent = '';
         refreshControls();
         if (!isOpen(dialog)) {
-            notify(failure === null ? `${name} has started in ${path}` : `Could not start ${name} in ${path}: ${failure}`);
+            notify(ok ? `${name} has started in ${path}` : `Could not start ${name} in ${path}: ${failure}`);
             return;
         }
-        if (failure === null) {
+        if (ok) {
             closeDialog(dialog);
             openTerminal(handle, button);
             return;
@@ -111,7 +110,6 @@ export function initLaunch(ipc, { openTerminal, notify }) {
     };
 
     const show = () => {
-        outcome.textContent = '';
         error.textContent = '';
         choices.hidden = Boolean(unavailable);
         refreshControls();
@@ -123,11 +121,7 @@ export function initLaunch(ipc, { openTerminal, notify }) {
     };
 
     button.addEventListener('click', async () => {
-        if (running) {
-            openDialog(dialog);
-            return;
-        }
-        if (unavailable) {
+        if (running || unavailable) {
             show();
             return;
         }
@@ -147,31 +141,25 @@ export function initLaunch(ipc, { openTerminal, notify }) {
     });
     cancel.addEventListener('click', () => closeDialog(dialog));
     list.addEventListener('change', refreshControls);
-    dialog.addEventListener('close', () => {
-        // The event is queued, so the dialog may be open again.
-        if (!isOpen(dialog)) button.focus();
-    });
+    onClosed(dialog, () => button.focus());
 
     run.addEventListener('click', async () => {
         const agent = agents.find((candidate) => candidate.agent === selected()?.value);
         if (running || unavailable || !agent) return;
-        const launch = { path: pathText.textContent, agent: agent.agent };
-        running = { ...launch, name: agent.name };
-        const started = running;
+        const path = pathText.textContent;
+        const started = { path, name: agent.name };
+        running = started;
         error.textContent = '';
-        outcome.textContent = `Starting ${agent.name}…`;
         refreshControls();
         // The focused button is now disabled.
         cancel.focus();
-        const result = await request(() => ipc.launch_agent(JSON.stringify(launch)), 'The agent could not start');
+        const result = await request(() => ipc.launch_agent(JSON.stringify({ path, agent: agent.agent })), 'The agent could not start');
         // On success, launch-done ends the launch; it may arrive before this reply.
-        if (!result.ok && running === started) finish(result.error);
+        if (!result.ok && running === started) finish(result);
     });
 
     return {
-        onDone: ({ ok, handle, error: failure }) => {
-            if (running) finish(ok ? null : failure, handle);
-        },
+        onDone: (result) => { if (running) finish(result); },
         setUnavailable: (reason) => { unavailable = reason; },
     };
 }
@@ -219,16 +207,16 @@ export function initEnd(ipc, { restoreFocus, isListed, notify }) {
         cancel.focus();
     };
 
-    const finish = (agent, failure) => {
+    const finish = (agent, { ok, error: failure }) => {
         running.delete(agent.handle);
         const isShown = isOpen(dialog) && target.handle === agent.handle;
         const listed = isListed(agent.handle);
-        if (failure !== null && listed && isShown) {
+        if (!ok && listed && isShown) {
             show(target, failure);
             return;
         }
         if (isShown) closeDialog(dialog);
-        if (failure === null) return;
+        if (ok) return;
         if (!listed || isAnyDialogOpen()) {
             notify(`Could not end ${describeTerminal(agent)}: ${failure}`);
             return;
@@ -239,10 +227,7 @@ export function initEnd(ipc, { restoreFocus, isListed, notify }) {
     };
 
     cancel.addEventListener('click', () => closeDialog(dialog));
-    dialog.addEventListener('close', () => {
-        // The event is queued, so the dialog may be open again.
-        if (!isOpen(dialog)) restoreFocus(target.opener);
-    });
+    onClosed(dialog, () => restoreFocus(target.opener));
 
     run.addEventListener('click', async () => {
         const agent = target;
@@ -254,7 +239,7 @@ export function initEnd(ipc, { restoreFocus, isListed, notify }) {
         cancel.focus();
         const result = await request(() => ipc.end_agent(agent.handle), 'Could not end the agent');
         // On success, end-done tells the outcome. A refusal has none.
-        if (!result.ok && running.get(agent.handle) === agent) finish(agent, result.error);
+        if (!result.ok && running.get(agent.handle) === agent) finish(agent, result);
     });
 
     return {
@@ -264,9 +249,9 @@ export function initEnd(ipc, { restoreFocus, isListed, notify }) {
          * @param {HTMLElement} opener - The control to focus again.
          */
         open: (terminal, opener) => show({ ...terminal, opener }),
-        onDone: ({ ok, handle, error: failure }) => {
-            const agent = running.get(handle);
-            if (agent) finish(agent, ok ? null : failure);
+        onDone: (result) => {
+            const agent = running.get(result.handle);
+            if (agent) finish(agent, result);
         },
         /** Closes the question about an agent that has exited by itself. */
         onTerminalsChanged() {

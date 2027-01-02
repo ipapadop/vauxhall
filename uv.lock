@@ -575,14 +575,14 @@ wheels = [
 
 [[package]]
 name = "diavlos"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docker" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/97/f6/000d0644e9838fb0310e154e638fd3cfd551f234a7f3b27d11ab510c006a/diavlos-0.1.0.tar.gz", hash = "sha256:ef4211ed1007524eba229a56b498565cf3f2ba43ead8e1910c16d4877bb20388", size = 168375, upload-time = "2026-12-27T02:52:02.504Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ee/21/e2f0a3a08057a67552c1a314090edf3cb63b844e8903a68722a4a3b557b0/diavlos-0.2.0.tar.gz", hash = "sha256:1b82f96ac5d3307726e1aab70e51037b5444f91cd1742cc7dd1c40dc5b8a6b69", size = 261438, upload-time = "2027-01-01T22:33:32.592Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2e/f6/f4ffd9abe4bc83930e72c9c77365c2dd1d2f92f26e1d3229e8387418bea0/diavlos-0.1.0-py3-none-any.whl", hash = "sha256:8f3f94c506e9b0ceb032fe4cafd6929384c1fac4b0854a5317fe9b28d7cbf5f2", size = 201173, upload-time = "2026-12-27T02:52:00.818Z" },
+    { url = "https://files.pythonhosted.org/packages/d6/70/93acf50ad89b1afa16df08065088027a985518a6cfe40b0cd4ab01e8cd17/diavlos-0.2.0-py3-none-any.whl", hash = "sha256:8025a8b35994cd1969f80cbc7498cbaa5caffa546eb4e30e2a01b938acb56330", size = 303926, upload-time = "2027-01-01T22:33:31.286Z" },
 ]
 
 [[package]]
@@ -1596,7 +1596,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", marker = "python_full_version < '3.14' and extra == 'dashboard'", specifier = ">=3.9" },
-    { name = "diavlos", marker = "python_full_version < '3.14' and sys_platform == 'linux' and extra == 'dashboard'", specifier = ">=0.1.0,<0.2" },
+    { name = "diavlos", marker = "python_full_version < '3.14' and sys_platform == 'linux' and extra == 'dashboard'", specifier = ">=0.2.0,<0.3" },
     { name = "paho-mqtt", specifier = ">=2.0.0" },
     { name = "pyloid", marker = "python_full_version < '3.14' and extra == 'dashboard'", specifier = ">=0.27.2" },
 ]

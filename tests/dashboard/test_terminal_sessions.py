@@ -363,6 +363,60 @@ def test_close_before_start_does_nothing(host: TerminalHost) -> None:
     ]
 
 
+def test_a_renamed_session_keeps_its_agent(host: TerminalHost) -> None:
+    """A session is found by its name, so a renamed one only looks ended."""
+    host.agent("exec cat")
+    handle = host.create(host.root)
+    name = host.record(handle)["data"]["session_name"]
+    host.tmux("rename-session", "-t", f"={name}", "mine")
+    with _running(host, Posted(), timing=Timing(poll=0.05)):
+        wait_until(lambda: host.handles() == [], "the release")
+
+    assert host.tmux("list-sessions", "-F", "#{session_name}") == "mine"
+    assert host.tmux("list-panes", "-t", "=mine:", "-F", "#{pane_current_command}")
+
+
+def test_an_attachment_delays_an_end_but_not_a_link(host: TerminalHost) -> None:
+    """A terminal that is being attached has its session for a moment."""
+    host.agent("exec cat")
+    handle = host.create(host.root)
+    terminal = Terminal(handle, "Claude Code", str(host.root), CARD)
+    posted = Posted()
+    with _running(host, posted) as terminals:
+        with host.busy_session(handle):
+            terminals.save_link(terminal)
+            wait_until(
+                lambda: ("terminals-found", [terminal]) in posted.events, "the link"
+            )
+            terminals.end(handle)
+            time.sleep(0.5)
+            assert "end-done" not in dict(posted.events)
+        assert posted.wait("end-done")["ok"]
+
+    assert host.handles() == []
+
+
+def test_a_session_in_use_is_not_released(
+    host: TerminalHost, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A creation that outlived its dashboard isn't ended by the next one."""
+    host.agent("exec cat")
+    handle = host.create(host.root)
+    records = json.loads(host.registry.read_text(encoding="utf-8"))
+    records["sessions"][handle]["state"] = "creating"
+    host.registry.write_text(json.dumps(records), encoding="utf-8")
+    posted = Posted()
+    timing = Timing(poll=0.05)
+    with host.busy_session(handle), _running(host, posted, timing=timing):
+        for _ in range(4):
+            posted.wait("terminals-found")
+        assert host.handles() == [handle]
+    with _running(host, posted, timing=timing):
+        wait_until(lambda: host.handles() == [], "the release")
+
+    assert _logged(caplog) == []
+
+
 def _refuse_kills(host: TerminalHost, *, once: bool) -> None:
     """Make tmux refuse to end a session."""
     flag = shlex.quote(str(host.root / "refused"))

@@ -10,13 +10,20 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from diavlos import Diavlos, LocalTransport, SessionFactory, SessionStatus
+from diavlos import (
+    Diavlos,
+    FileSessionRegistry,
+    LocalTransport,
+    SessionFactory,
+    SessionStatus,
+)
 from diavlos.cli import RegistryFile
 
 from vauxhall.dashboard.terminal_child import create_argv
@@ -56,11 +63,12 @@ class TerminalHost:
         write_script(self.programs / name, body)
 
     def fail_tmux(self, subcommand: str, first: str = ":") -> None:
-        """Make a tmux subcommand fail."""
+        """Make tmux subcommands fail, also those in a list of commands."""
         real = shlex.quote(self.real_tmux)
+        pattern = "|".join(f'*" {name} "*' for name in subcommand.split("|"))
         write_script(
             self.programs / "tmux",
-            f'case "$1" in {subcommand}) {first}; echo refused >&2; exit 1;; esac\n'
+            f'case " $* " in {pattern}) {first}; echo refused >&2; exit 1;; esac\n'
             f'exec {real} "$@"',
         )
 
@@ -71,6 +79,42 @@ class TerminalHost:
         with self.registry.with_name("sessions.json.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             yield
+
+    @contextmanager
+    def busy_session(self, handle: str) -> Iterator[None]:
+        """Have a session as another process would, such as one that attaches."""
+        code = (
+            "import asyncio, sys\n"
+            "from pathlib import Path\n"
+            "from diavlos.cli import RegistryFile\n"
+            "async def hold():\n"
+            "    async with RegistryFile(Path(sys.argv[1])).session(sys.argv[2]):\n"
+            "        print('held', flush=True)\n"
+            "        sys.stdin.read()\n"
+            "asyncio.run(hold())\n"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", code, self.registry, handle],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as process:
+            assert process.stdout is not None
+            assert process.stdout.readline() == "held\n"
+            yield
+
+    def without_tmux(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Leave screen as the only program that keeps a terminal."""
+        if shutil.which("screen") is None:
+            pytest.skip("screen is not installed")
+        others = self.root / "others"
+        others.mkdir()
+        for program in Path("/usr/bin").iterdir():
+            if program.name != "tmux":
+                (others / program.name).symlink_to(program)
+        monkeypatch.setenv("PATH", f"{self.programs}:{others}")
+        export = f"export PATH={self.programs}:{others}\n"
+        (self.home / ".bash_profile").write_text(export, encoding="utf-8")
 
     def tmux(self, *args: str) -> str:
         """Run the real tmux against the private server."""
@@ -117,10 +161,10 @@ class TerminalHost:
 
         async def terminate_all() -> None:
             """Release each recorded session."""
-            async with RegistryFile(self.registry).locked() as sessions:
-                diavlos = Diavlos(LocalTransport(), SessionFactory(), sessions)
-                for handle in sessions.list_sessions(include_incomplete=True):
-                    await diavlos.terminate_session(handle)
+            sessions = FileSessionRegistry(self.registry)
+            diavlos = Diavlos(LocalTransport(), SessionFactory(), sessions)
+            for handle in sessions.list_sessions(include_incomplete=True):
+                await diavlos.terminate_session(handle)
 
         try:
             if self.registry.exists():

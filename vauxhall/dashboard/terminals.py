@@ -98,6 +98,21 @@ def registry_path(
     return user_config_path(f"terminals-{digest}.json")
 
 
+def multiplexer(which: Callable[[str], object | None] = shutil.which) -> str | None:
+    """Return the program that keeps the agents' terminals.
+
+    diavlos can pick one itself (``create_auto_session``), but may then use
+    dtach, which doesn't redraw the screen for a terminal that attaches again.
+
+    Args:
+        which: Finds a program.
+
+    Returns:
+        tmux if it is installed, or else screen, or ``None`` without either.
+    """
+    return next((name for name in ("tmux", "screen") if which(name)), None)
+
+
 def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
     """Return the environment for a child process of ``terminal_child``.
 
@@ -183,8 +198,8 @@ class Terminals:
         """
         if platform != "linux":
             return "Terminals need Linux"
-        if which("tmux") is None:
-            return "Terminals need tmux"
+        if multiplexer(which) is None:
+            return "Terminals need tmux or screen"
         # diavlos ends an agent's processes with these.
         if which("pgrep") is None or which("pkill") is None:
             return "Terminals need pgrep and pkill"
@@ -246,7 +261,7 @@ class Terminals:
             """Save the card as it was at the request."""
             from vauxhall.dashboard import terminal_sessions  # noqa: PLC0415
 
-            asyncio.run(terminal_sessions.save_card(self._registry, handle, card))
+            terminal_sessions.save_card(self._registry, handle, card)
 
         self._jobs.put(save)
 
@@ -443,7 +458,7 @@ class Terminals:
         if child.returncode == 0:
             return output.strip()
         if child.returncode == -signal.SIGKILL:
-            reason = "The launch was killed, so its tmux session may still run"
+            reason = "The launch was killed, so its session may still run"
         else:
             # An interrupt while the child still imports leaves a traceback.
             reason = (error.splitlines() or [f"Exit status {child.returncode}"])[-1]

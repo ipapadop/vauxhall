@@ -6,21 +6,23 @@
 This module needs diavlos, so import it only where terminals are available.
 """
 
+import asyncio
 import logging
-from collections.abc import AsyncGenerator, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import Generator, Iterable
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from diavlos import (
     Diavlos,
     DiavlosError,
+    FileSessionRegistry,
     SessionCleanupError,
     SessionFactory,
     SessionRegistry,
     SessionStatus,
 )
-from diavlos.cli import RegistryFile
+from diavlos.cli import RegistryFile, SessionBusyError
 
 from vauxhall.dashboard.terminal_child import DefaultServerTransport
 from vauxhall.dashboard.terminal_links import Card, Terminal
@@ -29,9 +31,13 @@ from vauxhall.hooks.agents import INSTALLERS
 
 logger = logging.getLogger(__name__)
 
+# How long to wait for an attachment, which has its session only while it starts.
+_BUSY_SECONDS = 5
+_BUSY_POLL_SECONDS = 0.05
+
 
 async def read_terminals(registry: Path) -> tuple[list[Terminal], list[str]]:
-    """Read the launched sessions, without taking the registry lock.
+    """Read the launched sessions, without locking any.
 
     Args:
         registry: The registry file.
@@ -48,7 +54,7 @@ async def read_terminals(registry: Path) -> tuple[list[Terminal], list[str]]:
         if record is None:
             continue
         if record["state"] == "creating":
-            # Either a creation runs, and holds the lock until it is complete,
+            # Either a creation runs, and has the session until it is complete,
             # or it was killed and nothing else will end its session.
             releasable.append(handle)
             continue
@@ -79,22 +85,26 @@ async def release(registry: Path, handles: Iterable[str]) -> dict[str, Exception
         handles: The candidates, which may have changed since they were read.
 
     Returns:
-        The error for each session that couldn't be checked or released.
+        The error for each session that couldn't be checked or released. One
+        that another process has, such as an unfinished creation, isn't in it.
     """
     failures: dict[str, Exception] = {}
-    async with _locked(registry) as sessions:
-        for handle in handles:
-            record = sessions.get_session(handle)
-            if record is None:
-                continue
-            try:
-                if (
-                    record["state"] != "active"
-                    or await _status(sessions, handle) is SessionStatus.VANISHED
-                ):
+    for handle in handles:
+        try:
+            async with RegistryFile(registry).session(handle) as sessions:
+                record = sessions.get_session(handle)
+                if record is None:
+                    continue
+                if record["state"] != "active":
                     await _terminate(sessions, handle)
-            except Exception as exc:
-                failures[handle] = exc
+                elif await _status(sessions, handle) is SessionStatus.VANISHED:
+                    # A session that the user renamed looks ended too, and its
+                    # agent still runs.
+                    await _terminate(sessions, handle, kill_children=False)
+        except SessionBusyError:
+            logger.debug("Not releasing session %s: in use", handle)
+        except Exception as exc:
+            failures[handle] = exc
     return failures
 
 
@@ -108,19 +118,36 @@ async def end(registry: Path, handle: str) -> None:
     Raises:
         TerminalError: If it can't be ended.
     """
-    async with _locked(registry) as sessions:
-        await _terminate(sessions, handle)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _BUSY_SECONDS
+    with _explained():
+        while True:
+            try:
+                async with RegistryFile(registry).session(handle) as sessions:
+                    await _terminate(sessions, handle)
+                    return
+            except SessionBusyError:
+                if loop.time() >= deadline:
+                    raise
+            await asyncio.sleep(_BUSY_POLL_SECONDS)
 
 
-async def save_card(registry: Path, handle: str, card: Card | None) -> None:
+def save_card(registry: Path, handle: str, card: Card | None) -> None:
     """Record the card of a session that still has a record.
+
+    It doesn't lock the session, because the registry keeps a change that
+    another process makes to the rest of the record meanwhile.
 
     Args:
         registry: The registry file.
         handle: The session's handle.
         card: The card.
+
+    Raises:
+        TerminalError: If it can't be saved.
     """
-    async with _locked(registry) as sessions:
+    with _explained():
+        sessions = FileSessionRegistry(registry)
         record = sessions.get_session(handle)
         if record is None:
             logger.debug("Not saving the card of session %s: no such session", handle)
@@ -142,7 +169,7 @@ def _diavlos(sessions: SessionRegistry) -> Diavlos:
 
 
 async def _status(sessions: SessionRegistry, handle: str) -> SessionStatus:
-    """Ask tmux about a session.
+    """Ask tmux or screen about a session.
 
     Args:
         sessions: The registry.
@@ -151,7 +178,6 @@ async def _status(sessions: SessionRegistry, handle: str) -> SessionStatus:
     Returns:
         The status.
     """
-    # Not get_session(), which releases an ended session without the lock.
     return await _diavlos(sessions).session_status(handle)
 
 
@@ -181,38 +207,34 @@ def _terminal(handle: str, record: dict[str, Any]) -> Terminal | None:
             return None
 
 
-@asynccontextmanager
-async def _locked(registry: Path) -> AsyncGenerator[SessionRegistry]:
-    """Hold the registry lock, and explain the errors of diavlos.
-
-    Args:
-        registry: The registry file.
-
-    Yields:
-        The registry.
+@contextmanager
+def _explained() -> Generator[None]:
+    """Turn the errors of diavlos into the one that the worker reports.
 
     Raises:
         TerminalError: If diavlos fails.
     """
     try:
-        async with RegistryFile(registry).locked() as sessions:
-            yield sessions
+        yield
     except DiavlosError as exc:
         raise TerminalError(str(exc)) from exc
 
 
-async def _terminate(sessions: SessionRegistry, handle: str) -> None:
+async def _terminate(
+    sessions: SessionRegistry, handle: str, *, kill_children: bool = True
+) -> None:
     """End a session in any state and remove its record.
 
     Args:
-        sessions: The registry, whose lock is held.
+        sessions: The registry, which has the session's lock.
         handle: The session's handle.
+        kill_children: Whether to end processes that outlive the terminal.
 
     Raises:
         TerminalError: If something of the session is left.
     """
     try:
-        await _diavlos(sessions).terminate_session(handle)
+        await _diavlos(sessions).terminate_session(handle, kill_children=kill_children)
     except SessionCleanupError as exc:
         # Its own message leaves out the reasons.
         reasons = "; ".join(str(failure.error) for failure in exc.failures)

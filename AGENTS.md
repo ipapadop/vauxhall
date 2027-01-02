@@ -141,9 +141,8 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   `ui/js/`: `fleet.js` adds, updates, and removes cards, `card.js` renders
   one, `grid.js` filters, sorts, and summarizes them, and `history.js` draws
   the activity pane.
-  - Terminals: `terminals.py` launches, lists,
-    and ends agent sessions on a worker thread; `terminal_sessions.py` holds its
-    diavlos calls; `terminal_child.py` is the child process that creates and
+  - Terminals: `terminals.py` launches, lists, and ends agent sessions on a
+    worker thread; `terminal_sessions.py` holds its diavlos calls; `terminal_child.py` is the child process that creates and
     attaches to sessions; `terminal_links.py` links cards to them; and
     `terminal_socket.py` relays one to the page. There, `launch.js` runs
     the **New agent…** and **End agent…** dialogs, `terminals.js` matches
@@ -303,10 +302,10 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   reader mode is off, so output isn't exposed to screen readers.
 - **End agent**: A card with a terminal has **End agent…** in its ⋮ menu. It
   asks first, in `end-dialog` with focus on **Cancel**, and names the agent
-  with `describeTerminal` too. The dialog can be
-  closed while the end runs, because earlier requests go first. A later failure opens it again, or goes to the status line if another
-  dialog is open or the terminal has left the list. An agent that exits by
-  itself closes the question.
+  with `describeTerminal` too. The dialog can be closed while the end runs,
+  because earlier requests go first. A later failure opens it again, or goes to
+  the status line if another dialog is open or the terminal has left the list.
+  An agent that exits by itself closes the question.
 - **Agent menu**: A card's ⋮ button opens a `<dialog>` with two actions, and
   **End agent…** on a card with a terminal.
   **Hide until next event** sets `display: none` on that card (tracked
@@ -532,8 +531,10 @@ and the backend pushes the new stale threshold and card limit back to the UI.
 - **tmux or screen**: `terminals.multiplexer` picks tmux, or GNU Screen without
   it. diavlos's `create_auto_session` isn't used: it may pick dtach, which
   shows an empty screen to a terminal that attaches again (ipapadop/diavlos#91),
-  as the tab does each time it opens, and it names sessions `diavlos-…`. In screen, an agent doesn't
-  get `COLORTERM`, because screen misreads 24-bit colors, and only one terminal
+  as the tab does each time it opens, and it names sessions `diavlos-…`. In
+  screen, an agent doesn't get `COLORTERM`, because screen misreads 24-bit
+  colors. Its output starts in the bottom row, because screen drops the top rows
+  for a terminal shorter than 24 rows, as the tab usually is. Only one terminal
   can attach at a time, so a user who attached elsewhere keeps the tab out.
 - **Terminal child**: `terminal_child` runs as its own process, because the
   dashboard is a multithreaded Qt process. `child_environment` drops

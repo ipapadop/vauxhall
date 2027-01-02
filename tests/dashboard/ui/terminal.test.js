@@ -2,16 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { parseHTML } from 'linkedom';
 
 import { createTerminalTab } from '../../../vauxhall/dashboard/ui/js/terminal.js';
 
-import { settle } from './helpers.js';
-
-const PAGE = readFileSync(new URL('../../../vauxhall/dashboard/ui/index.html', import.meta.url), 'utf8');
+import { PAGE, settle } from './helpers.js';
 
 const VIEWING = 'Viewing: keystrokes are not sent';
 

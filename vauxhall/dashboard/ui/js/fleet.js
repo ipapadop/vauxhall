@@ -8,7 +8,7 @@
  * @description Adds, updates, and removes the agent grid's cards.
  */
 
-import { createCard, updateCard } from './card.js';
+import { createCard, createPlaceholder, updateCard } from './card.js';
 import {
     agentKey, agents, cardIdentity, clearAgents, ensureAgentCapacity, evictAgents, isHidden,
     isLateFinalMessage, isReplacedSession, removeAgent, setHidden, updateAgentHistory, updateLastSeen,
@@ -23,7 +23,7 @@ import {
  * @param {Function} callbacks.openMenu - Called with a card's key and its
  *   menu button when that button is activated.
  * @param {Function} callbacks.onRemoved - Called with the keys of cards that
- *   left the grid, except through `clear`, so dialogs acting on them close.
+ *   left the grid, except placeholders and through `clear`, so dialogs acting on them close.
  * @returns {object} The fleet's operations.
  */
 export function createFleet(grid, { openPane, openMenu, onRemoved }) {
@@ -36,14 +36,35 @@ export function createFleet(grid, { openPane, openMenu, onRemoved }) {
         agents[key] = card;
         grid.appendChild(card);
     };
-    const remove = (key) => {
+    const drop = (key) => {
         agents[key]?.remove();
         removeAgent(key);
+    };
+    const remove = (key) => {
+        drop(key);
         onRemoved([key]);
     };
 
     return {
         remove,
+
+        /**
+         * Adds the card that stands in for a terminal without one.
+         * @param {string} key - The card's key.
+         * @param {object} data - What `createPlaceholder` shows.
+         * @param {Function} openTerminal - Called with the control to focus
+         *   again when the card is activated.
+         */
+        addPlaceholder(key, data, openTerminal) {
+            register(key, createPlaceholder(data, openTerminal, (opener) => openMenu(key, opener)));
+        },
+
+        /**
+         * Removes a placeholder. It isn't reported to `onRemoved`, because a
+         * dialog acting on it can move to the card that replaces it.
+         * @param {string} key - The card's key.
+         */
+        removePlaceholder: drop,
 
         /** Removes every card, without closing dialogs. */
         clear() {

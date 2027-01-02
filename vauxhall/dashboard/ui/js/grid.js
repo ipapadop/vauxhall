@@ -11,6 +11,7 @@
 import { element } from './dom.js';
 import { formatTokens, isAttentionCard, tokensOf } from './card.js';
 import { prefersReducedMotion } from './motion.js';
+import { isPlaceholder } from './state.js';
 
 const STATUS_ORDER = { 'Error': 0, 'Input Required': 1, 'Waiting for Input': 1, 'Acting': 2, 'Thinking': 2, 'Idle': 3, 'STALE': 4 };
 
@@ -146,7 +147,7 @@ export function renderSummary(container, agents) {
 export function checkStaleness(agents, staleThresholdMs = 120000) {
     const now = Date.now();
 
-    Object.values(agents).forEach(card => {
+    Object.values(agents).filter(card => !isPlaceholder(card)).forEach(card => {
         const diff = now - parseInt(card.dataset.lastSeen || '0');
 
         const timer = card.querySelector('.last-seen-timer');

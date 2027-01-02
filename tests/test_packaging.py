@@ -151,6 +151,7 @@ def test_wheel_contains_runtime_files(tmp_path: Path) -> None:
         "vauxhall/dashboard/ui/js/ipc.js",
         "vauxhall/dashboard/ui/js/state.js",
         "vauxhall/dashboard/ui/js/terminal.js",
+        "vauxhall/dashboard/ui/js/terminals.js",
         "vauxhall/dashboard/ui/logo.svg",
         "vauxhall/dashboard/ui/style.css",
         "vauxhall/dashboard/ui/vendor/LICENSE.addon-fit",

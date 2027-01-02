@@ -102,10 +102,31 @@ If you set `QSG_RHI_BACKEND` yourself, the dashboard leaves the graphics setup
 to you and ignores this setting. See
 [troubleshooting.md](troubleshooting.md#dashboard-startup) for a blank window.
 
+### Launched agents
+
+An agent started with **New agent…** runs in a tmux session of its own, or in a GNU
+Screen session if tmux isn't installed:
+
+- It gets the dashboard's environment, without its `VAUXHALL_*` and Qt
+  variables. A tmux server that already runs keeps its own environment instead,
+  so an agent can miss a variable, or a `PATH` entry, that the dashboard has.
+- In GNU Screen, it doesn't get `COLORTERM`, because Screen garbles 24-bit
+  colors.
+- Its hooks therefore don't get a broker that you set for the dashboard with
+  `VAUXHALL_MQTT_*`. Put the hooks' settings in
+  `~/.config/vauxhall/vauxhall_hooks.json`.
+- Its shell must understand `&&`, as bash, zsh, and fish 3 or newer do.
+- The dashboard shows only sessions launched on the same machine, known by its
+  machine ID, and with the same `TMUX_TMPDIR`. Each combination has a session
+  list of its own, so if either changes, running agents disappear from the
+  dashboard; see
+  [troubleshooting.md](troubleshooting.md#launched-agents-and-terminals).
+
 ### Other environment variables
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
+| `VAUXHALL_TUNNEL_SESSION` | Hooks | The terminal session the agent runs in. The dashboard sets it for agents it launches; don't set it yourself. See [integrations.md](integrations.md#telemetry-schema). |
 | `VAUXHALL_SESSION_ID` | Hooks | Session ID to use when the agent's hook event has neither a session ID nor a transcript path. Without any of the three, the hook skips the event. Set it per session, not once in a shell profile: sessions of one agent that share it share one card, even in different workspaces. |
 
 `dashboard.port` is the port of the dashboard's own UI server, which listens
@@ -178,6 +199,11 @@ Like any other field, the denylist is read-only, with the buttons disabled
 and a reason shown, when a `vauxhall_dashboard.json` in the current directory
 takes precedence over the per-user file.
 
+Denylisting an agent also hides the terminals of the ones you
+[launched](../README.md#launching-agents), and the dashboard then refuses to
+open, control, end, or launch that agent. Agents that already run keep
+running. To get their terminals back, remove the name from the denylist.
+
 ## Remembered view
 
 The dashboard keeps view preferences in `~/.config/vauxhall/dashboard_state.json`,
@@ -188,8 +214,9 @@ need to edit it.
   saved half a second after you change them, or right away when the dashboard
   closes. A change you make before the saved preferences load is kept. The
   search text is not saved.
-- **The last Install Hooks directory** is saved when you choose it. The
-  picker opens there, or at your home directory once it no longer exists.
+- **The last directory chosen for Install Hooks… or New agent…** is saved when
+  you choose it. The picker opens there, or at your home directory once it no
+  longer exists.
 - **Window size, position, and maximized state** are saved when the dashboard
   closes. A saved size replaces `dashboard.width` and `dashboard.height`, which
   only set the size on first start. A size outside their limits (320 to
@@ -222,6 +249,8 @@ written here; see [privacy.md](privacy.md#retention).
 | `~/.config/vauxhall/dashboard_state.json` | Dashboard | Theme, sort order, history filter, attention first, notify, window geometry |
 | `~/.config/vauxhall/dashboard_cards.json` | Dashboard | Card identities (agent, session ID), with latest workspace, last known state, env, last-seen time |
 | `~/.config/vauxhall/dashboard.lock` | Dashboard, while it runs | Its process ID, host name, and program name, so a second dashboard is refused |
+| `~/.config/vauxhall/terminals-<hash>.json`, with `.lock` files | Dashboard, for launched agents | Each session's handle, directory, session name, agent, and linked card (agent, session ID); the dashboard removes the entry after the session ends |
+| `diavlos-session-*` directories in the system temporary directory | diavlos, for launched agents | Session files; removed with the record |
 | `<workspace>/.vauxhall-venv/` | `vauxhall-hook-install` | The isolated environment the hooks run from |
 | `.claude/settings.local.json`, `.codex/hooks.json`, `.gemini/settings.json` | `vauxhall-hook-install` | Hook registrations, with a `.bak` copy of the file (`{}` if there was none); an existing `.bak` is never replaced |
 | `vauxhall-*` directories in the system temporary directory | Hooks | Tool start times and partial assistant messages; see [privacy.md](privacy.md#on-disk) |

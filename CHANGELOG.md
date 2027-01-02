@@ -48,6 +48,12 @@ The first release, planned as 0.1.0. It is alpha software; see
 - An **Install Hooks…** dashboard button that picks a local workspace,
   detects which agents it uses and which already have Vauxhall hooks, and
   installs or reinstalls the chosen agents' hooks with a live installer log.
+- On Linux with tmux or GNU Screen, a **New agent…** button that starts Claude
+  Code, Codex, or Gemini CLI in a chosen directory, and a **Terminal** tab on
+  that agent's card, view-only until you take control. **End agent…** stops the agent;
+  closing the dashboard doesn't. Reinstall existing hooks so that cards link to
+  their terminals. See
+  [launching agents](https://github.com/ipapadop/vauxhall#launching-agents).
 - A Python client, `vauxhall.hooks.client.publish`, and telemetry schema
   version 1 for other agents.
 - JSON configuration files with environment variable overrides, validated at

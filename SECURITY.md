@@ -27,6 +27,7 @@ Remove prompts, commands, and passwords from any telemetry or log you attach.
 These are examples of vulnerabilities:
 
 - Telemetry that runs as a command, or as code in the dashboard's window.
+- A way to type into a launched agent without control of its terminal tab.
 - Hooks or a dashboard that send more than [docs/privacy.md](docs/privacy.md)
   lists.
 - A repository that changes what the hooks or their installer run.
@@ -37,3 +38,5 @@ These are known limits, not vulnerabilities:
   broker can read telemetry and publish false events.
   [docs/remote-deployment.md](docs/remote-deployment.md) tells how to restrict
   access.
+- A publisher on the broker can link a launched agent's terminal to another
+  card.

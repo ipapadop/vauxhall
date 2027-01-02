@@ -141,11 +141,12 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   `ui/js/`: `fleet.js` adds, updates, and removes cards, `card.js` renders
   one, `grid.js` filters, sorts, and summarizes them, and `history.js` draws
   the activity pane.
-  - Terminals (the page can't launch an agent yet): `terminals.py` launches, lists,
+  - Terminals: `terminals.py` launches, lists,
     and ends agent sessions on a worker thread; `terminal_sessions.py` holds its
     diavlos calls; `terminal_child.py` is the child process that creates and
     attaches to sessions; `terminal_links.py` links cards to them; and
-    `terminal_socket.py` relays one to the page. There, `terminals.js` matches
+    `terminal_socket.py` relays one to the page. There, `launch.js` runs
+    the **New agent…** and **End agent…** dialogs, `terminals.js` matches
     terminals to cards, and `terminal.js` shows one in the pane's **Terminal** tab
     with xterm.js, from `ui/vendor/`.
 - `vauxhall/hooks/`: The telemetry client, the Claude Code, Codex, and Gemini
@@ -166,8 +167,8 @@ and the backend pushes the new stale threshold and card limit back to the UI.
 
 - **Header**: Controls are grouped by what they act on, following the GNOME
   header bar and Fluent command bar guidance. App-level actions trail the
-  title (`.app-actions`): **Install Hooks…** as the primary button, then the
-  theme toggle and ⚙️ Settings. The view bar below (`.view-bar`) holds search,
+  title (`.app-actions`): **Install Hooks…** as the primary button, then
+  **New agent…**, the theme toggle, and ⚙️ Settings. The view bar below (`.view-bar`) holds search,
   sort, and the two checkboxes, with **Clear Stale** and the red-outlined
   **Clear Dashboard** pushed to its end. Both rows wrap on narrow windows.
   `accessibility.test.js` pins the grouping and order.
@@ -262,6 +263,18 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   region, cleared first so a repeat is announced, and only while the pane
   still shows the card and workspace that were copied. Telemetry is never inserted into HTML markup or
   shell commands.
+- **New agent**: **New agent…** opens the directory picker, shared with
+  **Install Hooks…**, then `launch-dialog` with one radio button per agent. The
+  first agent with hooks is selected, or else the first detected one, or the
+  first. An agent without hooks is labeled
+  `no hooks: no activity will be shown` and can be started. Where terminals are
+  unavailable the button skips the picker, and the dialog gives the reason with
+  **Start** disabled, because a disabled button can't explain itself to
+  keyboard users. While a launch runs, the choice is locked, but the dialog can
+  be closed, because a launch can take over a minute; **New agent…**
+  opens it again. A failure shows in the dialog, and success opens the pane on
+  the new terminal. Once the dialog is closed, both go to the status line
+  instead. A denylisted agent isn't launched, since it would have no card.
 - **Placeholder cards**: An agent can ask to trust its directory before any
   hook runs. A launched terminal whose card isn't on the grid therefore gets a
   card that says `No telemetry yet` and the start of its handle
@@ -288,7 +301,14 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   the list it says `The agent has exited`, until the user leaves the tab.
   `/clear` keeps the tab open on the next session's card. xterm.js's screen
   reader mode is off, so output isn't exposed to screen readers.
-- **Agent menu**: A card's ⋮ button opens a `<dialog>` with two actions.
+- **End agent**: A card with a terminal has **End agent…** in its ⋮ menu. It
+  asks first, in `end-dialog` with focus on **Cancel**, and names the agent
+  with `describeTerminal` too. The dialog can be
+  closed while the end runs, because earlier requests go first. A later failure opens it again, or goes to the status line if another
+  dialog is open or the terminal has left the list. An agent that exits by
+  itself closes the question.
+- **Agent menu**: A card's ⋮ button opens a `<dialog>` with two actions, and
+  **End agent…** on a card with a terminal.
   **Hide until next event** sets `display: none` on that card (tracked
   through `dataset.hidden`, not removed from `agents` state or the DOM); the
   card reappears, unhidden, the next time its identity's telemetry arrives. A
@@ -338,7 +358,7 @@ and the backend pushes the new stale threshold and card limit back to the UI.
   form control; no `div` or `span` carries a click handler as its only way in.
   The card's workspace path and its ⋮ menu icon are buttons, and the card's
   own click-to-open handler sits on top of the workspace button rather than
-  replacing it. The activity, agent menu, install, and settings modals are `<dialog>` elements opened with `showModal()`, so the
+  replacing it. The activity, agent menu, install, New agent, End agent, and settings modals are `<dialog>` elements opened with `showModal()`, so the
   browser contains focus and Escape closes them (the install dialog
   ignores it while an install runs); closing returns focus to the
   control that opened it, or to the agent grid when that control's card was

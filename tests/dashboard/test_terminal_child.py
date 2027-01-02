@@ -205,13 +205,12 @@ def test_attach_reports_a_missing_terminal(tmp_path: Path) -> None:
     ids=["commands", "quotes", "bytes"],
 )
 def test_a_directory_with_shell_syntax_is_not_run(
-    host: TerminalHost, name: bytes
+    host: TerminalHost, monkeypatch: pytest.MonkeyPatch, name: bytes
 ) -> None:
     """Neither the shell nor tmux expands the working directory."""
-    timeout = shutil.which("timeout") or "timeout"
-    version = subprocess.run([timeout, "--version"], capture_output=True, check=False)
-    if name == b"\xff" and b"uutils" in version.stdout:
-        pytest.skip("the timeout of uutils, which diavlos runs, needs UTF-8 arguments")
+    if name == b"\xff":
+        # In tmux, it fails where timeout is that of uutils (ipapadop/diavlos#92).
+        host.without_tmux(monkeypatch)
     seen = host.root / "seen"
     host.agent(f"pwd > {seen}.tmp; mv {seen}.tmp {seen}; exec cat")
     workspace = host.root / os.fsdecode(name)

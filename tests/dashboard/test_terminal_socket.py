@@ -830,3 +830,44 @@ def test_shows_and_types_into_a_real_session(
     pane = host.pane(handle)
     assert "typed text" in pane
     assert "viewing" not in pane
+
+
+def test_screen_replaces_a_missing_tmux(
+    tmp_path: Path, host: "TerminalHost", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its session shows its screen each time it is attached, and ends."""
+    from vauxhall.dashboard import terminal_sessions  # noqa: PLC0415
+    from vauxhall.dashboard.terminal_child import attach_argv  # noqa: PLC0415
+
+    host.without_tmux(monkeypatch)
+    monkeypatch.setenv("COLORTERM", "truecolor")
+    host.agent('echo "started in ${STY#*.}, color ${COLORTERM-unset}"; exec cat')
+    handle = host.create(host.root)
+    record = host.record(handle)
+    assert record["type"] == "screen"
+    name = record["data"]["session_name"]
+    assert name.startswith("vauxhall-claude-")
+    relay = Relay(
+        tmp_path,
+        command=lambda _handle: attach_argv(host.registry, handle),
+        environment=child_environment(os.environ),
+    )
+
+    async def visit() -> None:
+        """Watch, leave, and come back."""
+        for _ in range(2):
+            async with relay.attach(rows=30, cols=101) as client:
+                await client.read_until(f"started in {name}, color unset".encode())
+                assert relay.control(client, controlling=True) is True
+                await client.ws.send_bytes(b"typed text\r")
+                await client.read_until(b"typed text")
+
+    try:
+        asyncio.run(visit())
+    finally:
+        relay.server.close(1.0)
+
+    terminals, releasable = asyncio.run(terminal_sessions.read_terminals(host.registry))
+    assert ([terminal.handle for terminal in terminals], releasable) == ([handle], [])
+    asyncio.run(terminal_sessions.end(host.registry, handle))
+    assert host.handles() == []

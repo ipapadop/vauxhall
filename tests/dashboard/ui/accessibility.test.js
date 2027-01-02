@@ -13,7 +13,7 @@ import { agentKey, agents } from '../../../vauxhall/dashboard/ui/js/state.js';
 import { createCard, updateCard } from '../../../vauxhall/dashboard/ui/js/card.js';
 import { sortGrid } from '../../../vauxhall/dashboard/ui/js/grid.js';
 
-import { bootDashboard } from './helpers.js';
+import { bootDashboard, bootTerminals, LINKED, LINKED_EVENT, LINKED_KEY, PLACEHOLDER_KEY, TERMINAL } from './helpers.js';
 
 const IDENTITY = { agent: 'Codex', workspace: '/home/user/project', session_id: 'session-1' };
 
@@ -275,7 +275,7 @@ test('app actions trail the title, and view controls precede the clear actions',
     const document = loadIndexPage();
     const ids = (selector) => [...document.querySelectorAll(`${selector} [id]`)].map(el => el.id);
 
-    assert.deepEqual(ids('.app-actions'), ['install-hooks-btn', 'theme-toggle', 'settings-btn']);
+    assert.deepEqual(ids('.app-actions'), ['install-hooks-btn', 'new-agent-btn', 'theme-toggle', 'settings-btn']);
     assert.deepEqual(ids('.view-bar'), [
         'search-input', 'sort-select', 'attention-first-toggle', 'notify-toggle', 'clear-stale-btn', 'clear-btn',
     ]);
@@ -342,6 +342,33 @@ test('the install log and outcome are live regions, and errors are alerts', () =
     assert.ok(document.querySelector('#install-agents > legend').textContent.trim());
 });
 
+test('the New agent and End agent dialogs are labeled, with named buttons and live regions', () => {
+    const document = loadIndexPage();
+    const opener = document.getElementById('new-agent-btn');
+    assert.equal(opener.tagName, 'BUTTON');
+    assert.equal(opener.textContent.trim(), 'New agent…');
+    assert.equal(opener.getAttribute('aria-haspopup'), 'dialog');
+    const item = document.getElementById('card-menu-end');
+    assert.equal(item.tagName, 'BUTTON');
+    assert.equal(item.textContent.trim(), 'End agent…');
+    assert.ok(item.hasAttribute('hidden'));
+
+    for (const [name, title, buttons] of [['launch', 'New agent', ['Cancel', 'Start']], ['end', 'End agent', ['Cancel', 'End agent']]]) {
+        const dialog = document.getElementById(`${name}-dialog`);
+        assert.equal(dialog.tagName, 'DIALOG');
+        assert.equal(document.getElementById(dialog.getAttribute('aria-labelledby')).textContent, title);
+        const controls = [...dialog.querySelectorAll('button')];
+        assert.deepEqual(controls.map((button) => button.textContent), buttons);
+        assert.ok(controls.every((button) => button.getAttribute('type') === 'button'));
+        assert.equal(document.getElementById(`${name}-error`).getAttribute('role'), 'alert');
+        assert.equal(document.getElementById(`${name}-outcome`).getAttribute('role'), 'status');
+    }
+    // Focus starts on Cancel, so the question is read as the description.
+    assert.equal(document.getElementById('end-dialog').getAttribute('aria-describedby'), 'end-message');
+    assert.equal(document.getElementById('launch-agents').tagName, 'FIELDSET');
+    assert.equal(document.querySelector('#launch-agents > legend').textContent, 'Agent');
+});
+
 test('each install agent checkbox is named by a label for it', async (t) => {
     const document = loadIndexPage();
     const saved = { document: globalThis.document, window: globalThis.window };
@@ -382,3 +409,102 @@ for (const [dialogId, openerSelector] of [['history-modal', '.agent-workspace'],
         assert.deepEqual(focused, ['grid']);
     });
 }
+
+test('the New agent dialog focuses the selected agent, and Escape returns focus to its button', async (t) => {
+    const page = await bootTerminals(t, []);
+    await page.click('new-agent-btn');
+    // The second of the three; the browser would focus the first.
+    assert.equal(page.focused().id, 'launch-agent-codex');
+
+    page.escape('launch-dialog');
+
+    assert.equal(page.isOpen('launch-dialog'), false);
+    assert.equal(page.focused().id, 'new-agent-btn');
+});
+
+test('Escape closes the New agent dialog while the agent starts, and the status line tells the outcome', async (t) => {
+    const page = await bootTerminals(t, []);
+    await page.click('new-agent-btn');
+    await page.click('launch-run');
+    assert.equal(page.focused().id, 'launch-cancel');
+
+    page.escape('launch-dialog');
+    assert.equal(page.isOpen('launch-dialog'), false);
+    assert.equal(page.focused().id, 'new-agent-btn');
+
+    page.$('search-input').focus();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    page.listeners['launch-done']({ ok: false, handle: null, error: 'tmux failed' });
+    assert.equal(page.isOpen('launch-dialog'), false);
+    assert.equal(page.focused().id, 'search-input');
+    t.mock.timers.tick(100);
+    assert.match(page.$('js-status').innerText, /Could not start .*: tmux failed/);
+});
+
+test('closing a launched agent\'s terminal returns focus to New agent…', async (t) => {
+    const page = await bootTerminals(t, []);
+    await page.click('new-agent-btn');
+    await page.click('launch-run');
+    page.listeners['terminals-changed']([TERMINAL]);
+    page.listeners['launch-done']({ ok: true, handle: 'h1', error: null });
+
+    assert.equal(page.isOpen('launch-dialog'), false);
+    assert.ok(page.isOpen('history-modal'));
+    assert.equal(page.$('modal-terminal-tab').getAttribute('aria-selected'), 'true');
+    page.document.querySelector('.close-btn').click();
+    assert.equal(page.focused().id, 'new-agent-btn');
+});
+
+test('the End agent dialog starts on Cancel, and Escape returns focus to the menu button', async (t) => {
+    const page = await bootTerminals(t, [LINKED]);
+    page.listeners['agent-update'](LINKED_EVENT);
+    page.openMenu(LINKED_KEY);
+    await page.click('card-menu-end');
+    assert.equal(page.isOpen('card-menu-modal'), false);
+    assert.equal(page.$('end-message').textContent, 'End Claude Code, launched in /w (terminal h1)? This stops the agent and closes its terminal.');
+    assert.equal(page.focused().id, 'end-cancel');
+
+    page.escape('end-dialog');
+
+    assert.equal(page.focused(), agents[LINKED_KEY].querySelector('.menu-icon'));
+    assert.deepEqual(page.ended, []);
+});
+
+test('Escape closes the End agent dialog while the end runs, and a later failure returns focus where it was', async (t) => {
+    const page = await bootTerminals(t, [LINKED]);
+    page.listeners['agent-update'](LINKED_EVENT);
+    page.openMenu(LINKED_KEY);
+    await page.click('card-menu-end');
+    await page.click('end-run');
+    assert.equal(page.focused().id, 'end-cancel');
+    page.escape('end-dialog');
+    assert.equal(page.isOpen('end-dialog'), false);
+    page.$('search-input').focus();
+
+    page.listeners['end-done']({ ok: false, handle: 'h1', error: 'The registry is locked' });
+
+    assert.ok(page.isOpen('end-dialog'));
+    assert.equal(page.$('end-error').textContent, 'The registry is locked');
+    assert.equal(page.focused().id, 'end-cancel');
+    page.escape('end-dialog');
+    assert.equal(page.focused().id, 'search-input');
+});
+
+for (const [name, list, key] of [['linked card', LINKED, LINKED_KEY], ['placeholder', TERMINAL, PLACEHOLDER_KEY]]) {
+    test(`ending the agent of a ${name} leaves focus on something visible`, async (t) => {
+        const page = await bootTerminals(t, [list]);
+        if (key === LINKED_KEY) page.listeners['agent-update'](LINKED_EVENT);
+        page.openMenu(key);
+        await page.click('card-menu-end');
+        await page.click('end-run');
+        page.listeners['terminals-changed']([]);
+        assert.ok(page.isOpen('end-dialog'));
+        page.listeners['end-done']({ ok: true, handle: 'h1', error: null });
+
+        assert.deepEqual(page.ended, ['h1']);
+        assert.equal(page.isOpen('end-dialog'), false);
+        const expected = key === LINKED_KEY ? agents[key].querySelector('.menu-icon') : page.$('agent-grid');
+        assert.equal(page.focused(), expected);
+    });
+}
+

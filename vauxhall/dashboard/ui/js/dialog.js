@@ -39,6 +39,13 @@ export function closeDialog(dialog) {
 }
 
 /**
+ * Returns whether a dialog is open.
+ * @param {HTMLDialogElement} dialog - The dialog.
+ * @returns {boolean} Whether it is open.
+ */
+export const isOpen = (dialog) => dialog.hasAttribute('open');
+
+/**
  * Returns whether any of the page's dialogs is open.
  * @returns {boolean} Whether one is open.
  */

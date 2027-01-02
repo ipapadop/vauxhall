@@ -10,6 +10,7 @@
 
 import { closeDialog, openDialog } from './dialog.js';
 import { element } from './dom.js';
+import { request } from './ipc.js';
 
 /**
  * Returns whether an agent starts ticked: found in the directory without hooks.
@@ -92,13 +93,7 @@ export function initInstall(ipc, { notify }) {
      * @returns {Promise<boolean>} Whether a directory was chosen.
      */
     const choose = async (report) => {
-        let result;
-        try {
-            result = JSON.parse(await ipc.select_install_directory());
-        } catch (err) {
-            console.error('Failed to choose an install directory:', err);
-            result = { ok: false, error: 'Could not choose a directory' };
-        }
+        const result = await request(() => ipc.select_install_directory(), 'Could not choose a directory');
         if (!result.ok) {
             if (result.error) report(result.error);
             return false;
@@ -137,13 +132,7 @@ export function initInstall(ipc, { notify }) {
         log.textContent = '';
         outcome.textContent = 'Installing…';
         refreshControls();
-        let result;
-        try {
-            result = JSON.parse(await ipc.install_hooks(JSON.stringify({ path, agents })));
-        } catch (err) {
-            console.error('Failed to start the hook install:', err);
-            result = { ok: false, error: 'The install could not start' };
-        }
+        const result = await request(() => ipc.install_hooks(JSON.stringify({ path, agents })), 'The install could not start');
         // On success, install-done ends the run; it may arrive before this reply.
         if (!result.ok) {
             running = false;

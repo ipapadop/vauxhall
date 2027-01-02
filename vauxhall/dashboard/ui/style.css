@@ -859,7 +859,8 @@ header {
     gap: 10px;
 }
 
-.install-agent {
+.install-agent,
+.launch-agent {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -881,8 +882,22 @@ header {
     overflow-wrap: anywhere;
 }
 
-#install-dialog button:disabled,
-#install-dialog input:disabled + label {
+#launch-path,
+#end-message {
+    overflow-wrap: anywhere;
+}
+
+:is(#launch-dialog, #end-dialog) .form-error {
+    margin-bottom: 15px;
+}
+
+/* The containers' gaps already set these apart. */
+:is(.card-menu-actions, .settings-actions) .danger-btn {
+    margin-left: 0;
+}
+
+:is(#install-dialog, #launch-dialog, #end-dialog) button:disabled,
+:is(#install-dialog, #launch-dialog) input:disabled + label {
     opacity: 0.5;
     cursor: not-allowed;
 }
